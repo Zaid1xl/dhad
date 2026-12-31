@@ -28,6 +28,7 @@ Running the new installer over the old version updates it and keeps all data.
 
    In the notes, keep the Arabic inside `<div dir="rtl">` with a blank line after it and before `</div>`, or GitHub
    shows it left to right. Put English words in backticks, and never attach `و` to them.
+   Put `أو` between English words in a row: with only commas between them, browsers reverse their order.
 
 A release without an attached installer opens its page in the browser instead. The app only checks when asked. It
 downloads only from the same repository, and compares the file with the size and SHA-256 that GitHub reports.
