@@ -11,7 +11,6 @@ export const LINKS = {
   github: `https://github.com/${GITHUB_REPO.split("/")[0]}`,
   star: `https://github.com/${GITHUB_REPO}`,
   issues: `https://github.com/${GITHUB_REPO}/issues/new`,
-  website: "https://zaid1xl.com",
   ollama: "https://ollama.com/download/windows",
 };
 export type Link = keyof typeof LINKS;

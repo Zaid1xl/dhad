@@ -1,4 +1,4 @@
-import { Bug, Download, FolderGit2, FolderOpen, Globe, RefreshCw, Star } from "lucide-react";
+import { Bug, Download, FolderGit2, FolderOpen, RefreshCw, Star } from "lucide-react";
 import { useEffect, useState } from "react";
 import { DEVELOPER, hasRepo, type Link } from "../../../app-links";
 import type { DownloadState, UpdateCheck } from "../../../shared";
@@ -9,7 +9,6 @@ const CHECKED = "update_checked"; // when, in localStorage
 const BUTTONS: { link: Link; label: Key; icon: typeof Star }[] = [
   { link: "github", label: "about_github", icon: FolderGit2 },
   { link: "star", label: "about_star", icon: Star },
-  { link: "website", label: "about_website", icon: Globe },
   { link: "issues", label: "about_issue", icon: Bug },
 ];
 
@@ -51,7 +50,7 @@ export function AboutPage() {
               key={link}
               type="button"
               className="with-icon"
-              disabled={link !== "website" && !hasRepo()}
+              disabled={!hasRepo()}
               onClick={() => window.taarib.openLink(link)}
             >
               <Icon size={18} aria-hidden /> {t(label)}

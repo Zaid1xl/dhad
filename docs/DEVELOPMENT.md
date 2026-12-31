@@ -152,7 +152,7 @@ back the English.
 
 ```
 app/
-  app-links.ts  The GitHub repository, website and developer's name
+  app-links.ts  The GitHub repository and developer's name
   main/         Electron main process: window, starts the Python service, relays requests
     updates.ts  Finds, downloads and checks a new version
     about.ts    What the About page can ask the shell to do
