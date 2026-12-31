@@ -14,7 +14,7 @@ Play your games in Arabic: live on-screen translation, and a patcher for the gam
 ![Version](https://img.shields.io/github/package-json/v/Zaid1xl/dhad?style=flat-square&color=36322d&label=version)
 ![Downloads](https://img.shields.io/github/downloads/Zaid1xl/dhad/total?style=flat-square&color=36322d)
 
-[العربية](#العربية) · [English](#english) · [الموقع Website](https://zaid1xl.com)
+[العربية](#العربية) · [English](#english)
 
 <img src="docs/screenshots/overlay.png" alt="ترجمة عربية مباشرة فوق لعبة · Live Arabic subtitles over a game" width="820">
 
@@ -68,7 +68,7 @@ Play your games in Arabic: live on-screen translation, and a patcher for the gam
 
 ### المطوّر
 
-**زيد درويش** · [zaid1xl.com](https://zaid1xl.com) · [GitHub](https://github.com/Zaid1xl)
+**زيد درويش** · [GitHub](https://github.com/Zaid1xl)
 
 أعجبك ضاد؟ ادعمه بنجمة ⭐ أو [أبلغ عن مشكلة](https://github.com/Zaid1xl/dhad/issues/new).
 
@@ -128,7 +128,7 @@ inside: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ### Credits
 
-Made by **Zaid Darweesh** · [zaid1xl.com](https://zaid1xl.com) · [GitHub](https://github.com/Zaid1xl)
+Made by **Zaid Darweesh** · [GitHub](https://github.com/Zaid1xl)
 
 Built with [RapidOCR](https://github.com/RapidAI/RapidOCR), [OPUS-MT](https://github.com/Helsinki-NLP/Opus-MT)
 (University of Helsinki, CC BY 4.0), [CTranslate2](https://github.com/OpenNMT/CTranslate2), and the fonts Cairo, Tajawal
