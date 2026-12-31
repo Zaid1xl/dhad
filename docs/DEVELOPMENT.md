@@ -19,8 +19,15 @@ Running the new installer over the old version updates it and keeps all data.
 
 1. The repository is `GITHUB_REPO` in `app/app-links.ts`. It must be public. A fork that publishes its own versions
    should change it.
-2. For each version: on GitHub, create a release with the tag `v` and the version (`v1.2.0`), write what is new,
-   and attach `Dhad-Setup-1.2.0.exe`. Drafts and pre-releases are not offered.
+2. For each version, push the code, then copy `docs/release-notes-template.md`, replace `VERSION`, write what is new,
+   and publish with the installer attached. Drafts and pre-releases are not offered.
+
+   ```
+   gh release create v1.2.0 dist/Dhad-Setup-1.2.0.exe --title "Dhad 1.2.0 · ضاد" --notes-file notes.md
+   ```
+
+   In the notes, keep the Arabic inside `<div dir="rtl">` with a blank line after it and before `</div>`, or GitHub
+   shows it left to right. Put English words in backticks, and never attach `و` to them.
 
 A release without an attached installer opens its page in the browser instead. The app only checks when asked. It
 downloads only from the same repository, and compares the file with the size and SHA-256 that GitHub reports.

@@ -66,10 +66,13 @@ export function plainText(markdown: string): string {
   return markdown
     .replace(/\r/g, "")
     .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<\/?(?:div|span|p|br)\b[^>]*>/gi, "")
+    .replace(/^(?:---+|\*\*\*+)$/gm, "")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/^(\s*)[-*+]\s+/gm, "$1• ")
     .replace(/\*\*|__|`/g, "")
+    .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
 

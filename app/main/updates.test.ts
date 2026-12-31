@@ -113,6 +113,10 @@ test("release notes lose their Markdown marks", () => {
     plainText("## New\r\n- **Fast** `mode`\n* إصلاحات\n![](x.png)See [the guide](https://x.y/z)\n<!-- hidden -->"),
     "New\n• Fast mode\n• إصلاحات\nSee the guide",
   );
+  assert.equal(
+    plainText('<div dir="rtl">\n\n## العربية\n\n- يحفظ `<color>`\n\n</div>\n\n---\n\n## English'),
+    "العربية\n\n• يحفظ <color>\n\nEnglish",
+  );
 });
 
 test("links", () => {
