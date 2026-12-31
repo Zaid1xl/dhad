@@ -1,0 +1,268 @@
+# Developing Dhad
+
+How to run, build and release the app, and how it works inside. For downloading and using it, see the
+[README](../README.md).
+
+## Release a new version
+
+```
+npm version patch --no-git-tag-version    # 1.0.0 becomes 1.0.1. Or edit "version" in package.json
+npm test
+npm run build:exe                         # writes dist/Dhad-Setup-1.0.1.exe, in a few minutes
+```
+
+Running the new installer over the old version updates it and keeps all data.
+
+### Let people update from inside the app
+
+"About" has a "Check for updates" button. It asks GitHub for the newest release, and downloads its installer.
+
+1. The repository is `GITHUB_REPO` in `app/app-links.ts`. It must be public. A fork that publishes its own versions
+   should change it.
+2. For each version: on GitHub, create a release with the tag `v` and the version (`v1.2.0`), write what is new,
+   and attach `Dhad-Setup-1.2.0.exe`. Drafts and pre-releases are not offered.
+
+A release without an attached installer opens its page in the browser instead. The app only checks when asked. It
+downloads only from the same repository, and compares the file with the size and SHA-256 that GitHub reports.
+
+`build:exe` builds the interface, puts Python and every package into `dist/python`
+(`build/make_backend.py`), checks that they work alone, and packs everything with the settings in
+`electron-builder.yml`. Never change `appId` there, or Windows treats the next version as another program.
+
+To change the logo, replace `build/logo.png` and run `npm run icons`. The positions at the top of
+`build/make_icons.py` belong to the current picture.
+
+## Run it from source
+
+Needs [Node.js](https://nodejs.org) 22.12 or later and [uv](https://docs.astral.sh/uv/) (`winget install astral-sh.uv`).
+uv fetches Python itself.
+
+```
+npm run setup     # once: Node packages, Electron, Python and its packages
+npm run dev       # development, with live reload of the interface
+npm start         # production build, run locally
+npm run demo      # a pretend game, for trying the live overlay
+npm run sample    # a tiny game with real files, for trying the file patcher
+npm test          # all tests: test:app for the update checker, test:backend for the service
+npm run typecheck
+npm run build:exe # the Windows installer
+```
+
+It translates right away with the free engine. Settings also offers a free offline engine, which has
+no limits after one download. For the best quality, open Settings, choose
+"Professional", paste a key (or pick Ollama, which needs none) and press "Connect". The free engine
+stays in use until the other one works. After pulling new code, run `npm run setup` again.
+
+## Engines
+
+| | Free instant | Free offline | Professional (Claude, OpenAI, Gemini, Ollama) |
+|---|---|---|---|
+| Needs | Internet | One 482 MB download, 250 MB on disk | An API key, or Ollama |
+| Source language | English | English | Any Latin-script language |
+| Uses | Tags, glossary, saved translations | The same | Also style, speaker, game notes and conversation memory |
+| Limits | Those of Google Translate and MyMemory | None | Those of your account |
+| Game text goes to | Google or MyMemory | Nowhere | The vendor, or nowhere with Ollama |
+
+The free engine asks Google Translate, through `deep-translator`, and MyMemory when Google declines.
+Neither is guaranteed: Google blocks some networks altogether, and MyMemory allows about 5,000
+characters a day (50,000 with an email, under Settings, Advanced). A service that declines is left
+alone for 10 to 60 minutes. Game text is sent to these services.
+
+The offline engine runs [OPUS-MT tc-big en-ar](https://huggingface.co/Helsinki-NLP/opus-mt-tc-big-en-ar)
+by the University of Helsinki (CC BY 4.0) on 4 processor threads, and uses roughly 300 MB of memory. A stopped
+download continues where it left off. It translates one sentence at a time, so it guesses gender, and
+short interface words can come out wrong ("HP"). Put those in the glossary.
+
+### Ollama
+
+Choose Ollama under "Professional". The page installs it if it is missing (with winget, in a window you can
+watch), starts it, and offers a ranked list of models with their size. Choosing one that is not there yet shows a
+download button, and the model is used as soon as it is ready. "Custom model" takes any name from
+[ollama.com/library](https://ollama.com/library). The list is `CATALOG` in `backend/taarib/ollama_setup.py`, and
+its descriptions are the `model_*` strings.
+
+If Dhad started Ollama, it stops it when it closes. One that was already running is left alone.
+
+## Live overlay
+
+1. Run the game in **windowed or borderless** mode. Nothing can be drawn over exclusive full screen.
+   For Xbox, open Remote Play in the Xbox app, or your capture card's preview window.
+2. In "Live translation", choose the window. "Draw box" marks where the subtitles are, and is
+   remembered for each program. Without one, the lower part of the window is read.
+3. Press "Start", or `Alt+L` in the game.
+
+| Hotkey | Does |
+|---|---|
+| `Alt+L` | Start or stop live translation, on the last window used or else the one in front |
+| `Alt+P` | Pause or resume |
+| `Alt+F` | Read and translate the current line again, ignoring the saved translation (your own edits stay) |
+| `Alt+T` | Snapshot: translate all text in the window in front. `Alt+T` or `Esc` closes it |
+| `Alt+B` | Draw the subtitle region on the window in front |
+
+All can be changed under Advanced. Pause and force are only taken from other programs while live mode runs. If the
+game runs as administrator, Dhad must too.
+
+### Try it without a game
+
+Run `npm start`, and in a second terminal `npm run demo`. Choose "Dhad Demo Game" and start. Lines
+change every 5 seconds; `Space` holds one, `M` opens a menu for `Alt+T`, `F11` is full screen.
+
+Most of the wait for a subtitle is the engine's reply. If lines arrive late, choose a faster model.
+
+## Game files
+
+1. In "Game files", choose the game's folder. Files with text for the player are found and ticked.
+2. Check the estimate and press "Start translating". "Review and edit" shows English and Arabic side by side.
+3. "Install and share" puts the Arabic in the game, restores the originals, or exports a .zip for friends.
+
+| Format | Notes |
+|---|---|
+| `.json` | Also with comments, several languages in one file, and Unreal `.archive` |
+| `.csv`, `.tsv` | Columns are recognised and can be changed. Covers Unreal string tables and UnrealLocres exports |
+| `.xml`, `.resx` | Text, text attributes, CDATA |
+| `.ini`, `.cfg`, `.properties`, `.lang` | `key=value` |
+| `.po`, `.pot` | gettext and Unreal's localization export, plurals included |
+| `.srt`, `.vtt` | Timing and tags stay |
+| `.txt` | Unity: UABEA text dumps and XUnity.AutoTranslator files |
+
+Text packed inside Unity `.assets` or Unreal `.pak` files must be exported first with a tool such as UABEA or
+UnrealLocres, and imported again with it. The same goes for fonts inside such archives.
+
+**Arabic looks wrong?** Empty boxes: replace the font on the "Fonts" tab. Separate, reversed letters: turn on
+"Legacy engine Arabic fix" and install again. If long sentences then show their lines in the wrong
+order, set "Longest line".
+
+### Try it on the sample
+
+`npm run sample` opens a tiny game that draws text like an old engine and reloads when its files change.
+In Dhad, choose the `sample-game` folder, add the files, translate, and install: the game shows boxes. Replace
+the font: reversed letters. Turn on the legacy fix and update: correct Arabic. "Restore all originals" brings
+back the English.
+
+## Stack
+
+| Part | Choice | Why |
+|---|---|---|
+| Shell and UI | Electron, React, TypeScript | Reliable transparent, always-on-top, click-through windows and global hotkeys on Windows |
+| Service | Python, FastAPI | The OCR, screen capture and Arabic shaping libraries for phases 2 and 3 are Python |
+| Storage | SQLite (WAL) | One file, no server |
+| API keys | Windows Credential Manager | Never in the database, a file or the interface |
+
+## Structure
+
+```
+app/
+  app-links.ts  The GitHub repository, website and developer's name
+  main/         Electron main process: window, starts the Python service, relays requests
+    updates.ts  Finds, downloads and checks a new version
+    about.ts    What the About page can ask the shell to do
+    live.ts     Hotkeys, and which overlay is open
+    overlay.ts  One transparent window placed over a game
+  preload/      The only bridge between the interface and the main process
+  renderer/     React interface
+    src/pages/  One file per screen
+    src/overlay/  What the overlay windows show: live line, snapshot, region drawing
+    src/strings.ts   All Arabic and English text
+backend/
+  taarib/
+    protect.py      Locks variables and tags, verifies them afterwards
+    translator.py   Pipeline: protect, look up, translate, verify, remember
+    prompts.py      Localization brief and style presets
+    providers/      One file per engine. machine.py is shared by the two free ones
+    ollama_setup.py   Finds, installs and starts Ollama, and downloads its models
+    offline_model.py  Downloads and converts the offline model
+    store.py        SQLite: settings, games, glossaries, translation memory, usage
+    api.py          HTTP routes
+    live/
+      windows.py    Finds windows and their position (Win32)
+      capture.py    Reads one window's picture (Windows Graphics Capture)
+      diff.py       Has the picture changed? Has the text?
+      ocr.py        Reads text (RapidOCR, offline), groups it into blocks
+      context.py    The last 4 lines
+      session.py    The live loop
+      service.py    Start, stop, snapshot, events for the shell
+      routes.py     HTTP routes under /api/live
+    files/
+      formats/      One parser per format. Each records where a string is, so only that is replaced
+      scan.py       Finds files with text in a game's folder
+      records.py    Projects, files, strings and patches in SQLite
+      service.py    Translate, edit, install, restore, export
+      workspace.py  The only code that writes to a game's folder. Backups
+      estimate.py   Tokens and cost before a batch
+      shaping.py    The legacy engine fix
+      fonts.py      Finds, checks and replaces fonts. bundled_fonts/ holds Cairo and Tajawal (OFL)
+      export.py     The .zip with its README
+      routes.py     HTTP routes under /api/files
+  demo_game.py      The pretend game
+  tests/
+  tests/sample_game/  A copy of sample-game that stays untouched
+sample-game/        The tiny game with real files
+build/
+  logo.png          The original logo
+  make_icons.py     Makes every icon from it
+  make_backend.py   Python and its packages for the installer
+  installer.nsh     Removes the shortcuts of version 1.0.0
+electron-builder.yml  Installer settings
+```
+
+## How it behaves
+
+- **Tags.** Every `{0}`, `%s`, `<color=#fff>`, `\n`, `[Button_A]` becomes a numbered marker before
+  the text leaves the PC. A reply with a missing, extra or badly nested marker is retried once, then
+  reported as an error with the original text. It is never saved. Markup that only one game uses
+  can be added as a regular expression on that game.
+- **Bracketed words.** `[Button_A]`, `[E]` and `[Space]` are locked. Subtitle cues such as
+  `[door opens]` are translated.
+- **ICU plurals** (`{n, plural, ...}`) are locked whole, so the words inside stay in English.
+- **Cache.** A saved line is reused when the game, text, speaker, context, style, model and the
+  glossary terms *in that line* are the same. A line you edited wins over any model or glossary
+  change until you translate it again with "Ignore saved translations". Changing "About the game"
+  does not discard saved lines.
+- **Live loop.** Only the chosen window is captured, so the overlay never reads itself. The region is
+  read when its picture changes, and sent to the engine only when its text changes and has stood still
+  for 0.35 s, so moving backgrounds and typed-out text cost nothing. Live lines always use low effort.
+- **Conversation memory.** The last 4 translated lines go along as read-only context. A line is cached
+  together with the lines before it, because its pronouns may depend on them: replaying a scene is
+  free, but the same line after another conversation is translated again. The memory clears when the
+  window or game changes, or when it is switched off.
+- **Snapshot.** Text blocks are translated in one request (large screens are split at 30 blocks).
+- **OCR** runs on 4 processor threads, not the graphics card, and is set up for Latin-script games.
+- **Free engine and tags.** If a service loses a marker, the text around the markers is translated
+  piece by piece, so tags always survive. Glossary terms are sent as markers too.
+- **Offline model.** `offline_model.py` downloads a fixed version, checks its SHA-256, and converts the
+  official weights to CTranslate2 (8-bit) itself, so PyTorch is not needed.
+- **Default engine.** Until you choose one: the first AI engine with a key and a model, else the offline
+  one if installed, else the free one.
+- **Cost.** Shown for the Claude models priced in `providers/claude.py`. Other engines show tokens only.
+- **Estimate.** Token counts are approximate. AI models think before they answer and bill it as output, so
+  the first estimate is a range. After a finished batch it uses the ratio measured with that model.
+  Prices are known for Claude; for other models, type the price in.
+- **Game files.** A file is backed up, and the backup verified, before its first change. Every install starts
+  from the original, is read back by the same parser before it is written, and replaces the file in one step.
+  Everything around the translated strings stays byte for byte. Untranslated strings stay in English.
+- **Game updates.** If a file changed since it was installed, nothing overwrites it until you choose
+  the new version (Text tab) or restore anyway.
+- **Codes.** Values such as `sword_01`, `ui/icon.png` or `true` are left out. Filter by "Left out" to add one.
+- **Refusals.** On Opus, Sonnet and Fable, if Claude's safety filter declines a line, the API retries
+  it on another Claude model, billed at that model's rate.
+- **Security.** The service listens on 127.0.0.1 only, on a random port, and requires a token created
+  at each launch. It exits with the app, even after a crash.
+
+Data is in `%APPDATA%\taarib\taarib.db`, original game files in `%APPDATA%\taarib\backups`. The app was first
+called Taarib. That folder, the `taarib` Python package and the saved keys keep the old name, so nothing is lost.
+
+## Add an engine
+
+Subclass `Provider` in `backend/taarib/providers/`, register it in `providers/__init__.py`, and add its
+name to `ProviderName` in `api.py`, `DEFAULT_SETTINGS` in `store.py`, and `Provider`, `PROS` in
+`Settings.tsx` and the `provider_*` and `engine_*` strings in the interface.
+
+## Roadmap
+
+1. Shell in Arabic and English, settings, glossaries, translation memory, engines, tag protection.
+2. **Done.** Live overlay: window and region capture, frame diffing, OCR, click-through overlay,
+   conversation memory, snapshot translate, hotkeys.
+3. **Done.** Game file patcher: parsers, batches with cost estimate, side-by-side editor, legacy engine fix,
+   fonts, backup and restore, patch export.
+4. **Done.** Named ضاد (Dhad), with its own look and a Windows installer.
+5. **Done.** Guided Ollama setup, an About page and updates from GitHub.

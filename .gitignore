@@ -1,0 +1,45 @@
+# Installed packages and build output
+node_modules/
+out/
+dist/
+release/
+.venv/
+venv/
+.python/
+
+# Caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.uv-cache/
+.vite/
+*.tsbuildinfo
+*.egg-info/
+
+# User data: databases, logs, backups of game files
+*.db
+*.db-*
+*.sqlite*
+*.log
+backups/
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+credentials*.json
+secrets*.json
+
+# Personal editor and system files
+.claude/
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store

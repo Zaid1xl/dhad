@@ -1,0 +1,180 @@
+import json
+import re
+
+import pytest
+from fastapi.testclient import TestClient
+
+from taarib.api import create_app
+from taarib.providers.base import Completion, Provider, ProviderError
+from taarib.store import Store
+
+
+class FakeProvider(Provider):
+    name = "claude"
+
+    def __init__(self):
+        self.requests = []
+        self.reply = lambda line: "ترجمة " + " ".join(re.findall(r"⟦\d+⟧", line["text"]))
+        self.error = None
+
+    async def complete(self, system, user, schema, model, effort):
+        payload = json.loads(user)
+        self.requests.append({"system": system, "model": model, **payload})
+        if self.error:
+            raise self.error
+        data = {"translations": [{"id": n["id"], "text": self.reply(n)} for n in payload["lines"]]}
+        return Completion(data, model, {"input_tokens": 10, "output_tokens": 5, "cost_usd": 0.01})
+
+    async def models(self):
+        return ["m1"]
+
+
+class MemorySecrets(dict):
+    def set(self, name, key):
+        self[name] = key
+
+    def delete(self, name):
+        self.pop(name, None)
+
+
+@pytest.fixture
+def fake():
+    return FakeProvider()
+
+
+@pytest.fixture
+def api(fake, tmp_path):
+    store = Store(tmp_path / "t.db")
+    app = create_app(store, MemorySecrets(), "secret", lambda *_: fake)
+    with TestClient(app, headers={"Authorization": "Bearer secret"}) as client:
+        yield client
+    store.close()
+
+
+def run(api, *texts, **extra):
+    lines = [t if isinstance(t, dict) else {"text": t} for t in texts]
+    reply = api.post("/api/translate", json={"lines": lines, **extra})
+    assert reply.status_code == 200, reply.text
+    return reply.json()
+
+
+def test_token_is_required(api):
+    assert api.get("/api/settings", headers={"Authorization": "Bearer wrong"}).status_code == 401
+
+
+def test_tags_are_hidden_from_the_model_and_restored(api, fake):
+    [line] = run(api, "Hello {0}")
+    assert line["text"] == "ترجمة {0}" and line["status"] == "translated"
+    assert fake.requests[0]["lines"][0] == {
+        "id": 0,
+        "text": "Hello ⟦0⟧",
+        "markers": {"⟦0⟧": "{0}"},
+    }
+
+
+def test_repeats_cost_one_call_then_none(api, fake):
+    first = run(api, "Continue", "Continue", "{0}/{1}")
+    assert [r["status"] for r in first] == ["translated", "translated", "skipped"]
+    assert len(fake.requests) == 1 and len(fake.requests[0]["lines"]) == 1
+    assert run(api, "Continue")[0]["status"] == "cached"
+    assert len(fake.requests) == 1
+    assert api.get("/api/stats").json()["hits"] == 1
+
+
+def test_speaker_and_style_have_their_own_entries(api, fake):
+    run(api, {"text": "I am ready", "speaker": "Aria"})
+    run(api, {"text": "I am ready", "speaker": "Kael"})
+    run(api, {"text": "I am ready", "speaker": "Kael"}, style="modern")
+    assert len(fake.requests) == 3
+
+
+def test_broken_tags_are_retried_once_then_reported(api, fake):
+    fake.reply = lambda line: "مرحبا ⟦0⟧" if "fix" in line else "مرحبا"
+    assert run(api, "Hello {0}")[0]["text"] == "مرحبا {0}"
+    fake.reply = lambda line: "مرحبا"
+    [line] = run(api, "Bye {0}")
+    assert line["status"] == "error" and line["error"]["code"] == "tags"
+    assert line["text"] == "Bye {0}" and line["error"]["message"] == "missing {0}"
+    assert api.get("/api/memory").json()["total"] == 1  # the failure was not cached
+
+
+def test_only_broken_lines_are_retried(api, fake):
+    fake.reply = lambda line: "نص" if "fix" not in line else "نص ⟦0⟧"
+    assert [r["status"] for r in run(api, "Fine", "Broken {0}")] == ["translated"] * 2
+    assert len(fake.requests[1]["lines"]) == 1
+
+
+def test_glossary_reaches_the_model_only_when_used(api, fake):
+    game = api.post("/api/games", json={"name": "Saga", "notes": "Desert epic"}).json()["id"]
+    path = f"/api/games/{game}/glossary"
+    api.post(path, json={"source": "Aria", "target": "آريا", "kind": "character", "gender": "female"})
+    assert api.post(path, json={"source": "aria", "target": "x"}).status_code == 409
+    [line] = run(api, "aria waits", game_id=game)
+    assert line["missed_terms"] == ["Aria"]
+    assert fake.requests[0]["glossary"][0]["gender"] == "female"
+    assert "Desert epic" in fake.requests[0]["system"]
+    run(api, "Malaria spreads", game_id=game)
+    assert "glossary" not in fake.requests[1]
+
+
+def test_new_term_only_invalidates_lines_that_use_it(api, fake):
+    run(api, "Open the Vault", "Save game")
+    api.post("/api/games/1/glossary", json={"source": "Vault", "target": "القبو"})
+    assert [r["status"] for r in run(api, "Open the Vault", "Save game")] == ["translated", "cached"]
+
+
+def test_manual_edit_wins_over_model_and_glossary_changes(api):
+    row = run(api, "Vault {0}")[0]["id"]
+    assert api.patch(f"/api/memory/{row}", json={"target": "القبو"}).status_code == 422
+    assert api.patch(f"/api/memory/{row}", json={"target": "القبو {0}"}).status_code == 200
+    api.patch("/api/settings", json={"models": {"claude": "other"}})
+    api.post("/api/games/1/glossary", json={"source": "Vault", "target": "الخزنة"})
+    assert run(api, "Vault {0}")[0]["text"] == "القبو {0}"
+    assert run(api, "Vault {0}", force=True)[0]["status"] == "translated"
+    assert run(api, "Vault {0}")[0]["text"] == "ترجمة {0}"
+
+
+def test_large_requests_are_split_and_keep_order(api, fake):
+    fake.reply = lambda line: "س " + line["text"]
+    texts = [f"Line number {n}" for n in range(95)]
+    assert [r["text"] for r in run(api, *texts)] == [f"س {t}" for t in texts]
+    assert len(fake.requests) == 4
+
+
+def test_provider_failure_keeps_the_original(api, fake):
+    fake.error = ProviderError("rate_limit", "slow down")
+    [line] = run(api, "Hello")
+    assert line["text"] == "Hello" and line["error"]["code"] == "rate_limit"
+
+
+def test_keys_are_never_returned(api):
+    body = api.put("/api/keys/openai", json={"key": "sk-very-secret"})
+    assert body.json()["has_key"] == {"claude": False, "openai": True, "gemini": False}
+    assert "sk-very-secret" not in body.text + api.get("/api/settings").text
+
+
+def test_model_must_be_chosen(api):
+    api.patch("/api/settings", json={"provider": "openai"})
+    reply = api.post("/api/translate", json={"lines": [{"text": "Hi"}]})
+    assert reply.status_code == 502 and reply.json()["detail"]["code"] == "no_model"
+
+
+def test_games(api):
+    assert api.delete("/api/games/1").status_code == 409
+    assert api.post("/api/games", json={"name": "X", "tag_patterns": ["("]}).status_code == 422
+    game = api.post("/api/games", json={"name": "X"}).json()["id"]
+    run(api, "Hello", game_id=game)
+    api.delete(f"/api/games/{game}")
+    assert api.get("/api/memory").json()["total"] == 0
+
+
+def test_clear_keeps_manual_edits(api):
+    row = run(api, "One", "Two")[0]["id"]
+    api.patch(f"/api/memory/{row}", json={"target": "واحد"})
+    assert api.delete("/api/memory").json() == {"deleted": 1}
+    assert api.delete("/api/memory?keep_edited=false").json() == {"deleted": 1}
+
+
+def test_search_treats_wildcards_literally(api):
+    run(api, "Get 5% off now", "Hello")
+    assert api.get("/api/memory", params={"q": "%"}).json()["total"] == 1

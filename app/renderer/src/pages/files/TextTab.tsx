@@ -1,0 +1,329 @@
+import { useEffect, useState } from "react";
+import { api, type Game, GENERAL_GAME, isReady, type Settings } from "../../api";
+import { toProblem, useText } from "../../strings";
+import { Advanced, ConfirmButton, Field, GameSelect, Problem, type ProblemInfo } from "../../ui";
+import { Editor } from "./Editor";
+import type { Estimate, Found, Job, TabProps } from "./types";
+
+type Props = TabProps & {
+  settings: Settings;
+  setSettings: (settings: Settings) => void;
+  games: Game[];
+  job: Job | null;
+  onStarted: (job: Job) => void;
+};
+
+export function TextTab(props: Props) {
+  const { t, n } = useText();
+  const { project, act, busy, job } = props;
+  const [open, setOpen] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
+  const path = `/files/projects/${project.id}`;
+  const running = job?.status === "running";
+  const file = project.files.find((f) => f.id === open);
+
+  if (file) {
+    return <Editor key={file.id} {...{ file, act }} version={job?.done ?? 0} onClose={() => setOpen(null)} />;
+  }
+  if (adding || project.files.length === 0) {
+    return <AddFiles {...{ project, act, busy }} onDone={() => setAdding(false)} />;
+  }
+  return (
+    <>
+      {running ? <Progress job={job} /> : <Start {...props} />}
+
+      <h2>{t("files_list")}</h2>
+      <ul className="list">
+        {project.files.map((f) => (
+          <li key={f.id}>
+            <div>
+              <strong dir="ltr">{f.path}</strong>
+              <progress value={f.done} max={Math.max(f.strings, 1)} aria-label={f.path} />
+              <small>
+                {t("files_done", { done: n(f.done), total: n(f.strings) })}
+                {f.errors > 0 && <span className="status error"> · {t("files_failed", { count: n(f.errors) })}</span>}
+              </small>
+              {f.state === "changed" && (
+                <p className="problem">
+                  {t("files_changed")}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void act(async () => void (await api("POST", `${path}/accept`, { path: f.path })))}
+                  >
+                    {t("files_accept")}
+                  </button>
+                </p>
+              )}
+              {f.state === "missing" && <p className="problem">{t("error_file_missing")}</p>}
+            </div>
+            <div className="actions">
+              <button type="button" onClick={() => setOpen(f.id)}>{t("files_review")}</button>
+              <ConfirmButton
+                label={t("remove")}
+                disabled={busy || running}
+                onConfirm={() => void act(async () => void (await api("DELETE", `/files/${f.id}`)))}
+              />
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="actions">
+        <button type="button" disabled={running} onClick={() => setAdding(true)}>{t("files_add")}</button>
+      </div>
+
+      <Advanced>
+        <Field label={t("game")} hint={t("files_game_hint")}>
+          {(id) => (
+            <GameSelect
+              id={id}
+              games={props.games}
+              value={project.game_id}
+              onChange={(game_id) =>
+                void act(async () => void (await api("PATCH", path, { game_id: game_id ?? GENERAL_GAME })))
+              }
+            />
+          )}
+        </Field>
+      </Advanced>
+    </>
+  );
+}
+
+function AddFiles({ project, act, busy, onDone }: TabProps & { onDone: () => void }) {
+  const { t, n } = useText();
+  const [found, setFound] = useState<Found[] | null>(null);
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [problem, setProblem] = useState<ProblemInfo | null>(null);
+  const path = `/files/projects/${project.id}`;
+
+  useEffect(() => {
+    let left = false;
+    api<Found[]>("GET", `${path}/scan`).then(
+      (files) => {
+        if (left) return;
+        setFound(files);
+        setChosen(new Set(files.filter((f) => f.suggested).map((f) => f.path)));
+      },
+      (error) => left || setProblem(toProblem(error)),
+    );
+    return () => {
+      left = true;
+    };
+  }, [path]);
+
+  function toggle(file: string) {
+    const next = new Set(chosen);
+    if (!next.delete(file)) next.add(file);
+    setChosen(next);
+  }
+  const likely = found?.filter((f) => f.suggested) ?? [];
+  const others = found?.filter((f) => !f.suggested) ?? [];
+  const list = (files: Found[]) => (
+    <ul className="list ticks">
+      {files.map((f) => (
+        <li key={f.path}>
+          <label className="check">
+            <input type="checkbox" checked={chosen.has(f.path)} onChange={() => toggle(f.path)} />
+            <span dir="ltr">{f.path}</span>
+          </label>
+          <small>
+            {t("files_strings", { count: n(f.strings) })}
+            {f.other_language && ` · ${t("files_other_language")}`}
+          </small>
+        </li>
+      ))}
+    </ul>
+  );
+
+  return (
+    <>
+      <Problem value={problem} />
+      {!found && !problem && <p className="empty" role="status">{t("files_scanning")}</p>}
+      {found?.length === 0 && (
+        <div className="empty">
+          <p>{t("files_none")}</p>
+          <p>{t("files_none_hint")}</p>
+        </div>
+      )}
+      {likely.length > 0 && (
+        <>
+          <p className="lead">{t("files_found")}</p>
+          {list(likely)}
+        </>
+      )}
+      {others.length > 0 && <Advanced label={t("files_unlikely", { count: n(others.length) })}>{list(others)}</Advanced>}
+      <div className="actions after">
+        {found && found.length > 0 && (
+          <button
+            type="button"
+            className="primary big"
+            disabled={busy || chosen.size === 0}
+            onClick={() =>
+              void act(async () => {
+                await api("POST", `${path}/files`, { paths: [...chosen] });
+                onDone();
+              })
+            }
+          >
+            {t("files_add_chosen", { count: n(chosen.size) })}
+          </button>
+        )}
+        {project.files.length > 0 && <button type="button" onClick={onDone}>{t("cancel")}</button>}
+      </div>
+    </>
+  );
+}
+
+function Progress({ job }: { job: Job }) {
+  const { t, n } = useText();
+  const minutes = job.seconds_left === null ? null : Math.ceil(job.seconds_left / 60);
+  return (
+    <section className="panel estimate">
+      <label className="download">
+        <span role="status">{t("files_progress", { done: n(job.done), total: n(job.total) })}</span>
+        <progress value={job.done} max={Math.max(job.total, 1)} />
+      </label>
+      <div className="actions">
+        <button type="button" className="big stop" onClick={() => void api("DELETE", "/files/job")}>
+          {t("live_stop")}
+        </button>
+        {minutes !== null && job.done > 0 && <small>{t("files_minutes", { count: n(minutes) })}</small>}
+      </div>
+    </section>
+  );
+}
+
+function money(value: number): string {
+  return value > 0 && value < 0.01 ? "<$0.01" : `$${value.toFixed(2)}`;
+}
+
+/** The estimate, and the button that starts the batch. */
+function Start({ project, settings, setSettings, act, busy, job, onStarted }: Props) {
+  const { t, n } = useText();
+  const [estimate, setEstimate] = useState<Estimate | null>(null);
+  const [problem, setProblem] = useState<ProblemInfo | null>(null);
+  const path = `/files/projects/${project.id}`;
+  const model = settings.models[settings.provider];
+  const revision = `${project.game_id} ${project.files.map((f) => `${f.id}:${f.done}/${f.strings}`)}`;
+
+  useEffect(() => {
+    let left = false;
+    api<Estimate>("POST", `${path}/estimate`, {}).then(
+      (value) => left || (setEstimate(value), setProblem(null)),
+      (error) => left || setProblem(toProblem(error)),
+    );
+    return () => {
+      left = true;
+    };
+  }, [path, revision, settings.provider, model, settings.effort, settings.prices]);
+
+  const ended = job && (
+    <>
+      <p role="status" className={job.status === "finished" ? "status cached" : "status"}>
+        {t(`files_job_${job.status}`, { done: n(job.done), total: n(job.total) })}
+        {job.tokens > 0 && (
+          <> · <bdi>{t("files_spent", { tokens: n(job.tokens), cost: job.cost_usd === null ? "—" : money(job.cost_usd) })}</bdi></>
+        )}
+      </p>
+      <Problem value={job.problem} />
+    </>
+  );
+  if (!estimate) return <Problem value={problem} />;
+  if (estimate.strings === 0) {
+    return (
+      <section className="panel estimate">
+        {ended}
+        <p>{t("files_all_done")}</p>
+      </section>
+    );
+  }
+
+  const [low, high] = estimate.cost_usd ?? [0, 0];
+  const tokens = estimate.output_tokens.map((out) => out + estimate.input_tokens);
+  const range = (from: string, to: string) => (from === to ? from : `${from} – ${to}`);
+  return (
+    <section className="panel estimate">
+      {ended}
+      <h2>{t("estimate")}</h2>
+      <dl className="stats">
+        <div><dt>{t("estimate_strings")}</dt><dd>{n(estimate.strings)}</dd></div>
+        <div><dt>{t("estimate_words")}</dt><dd>{n(estimate.words)}</dd></div>
+        <div>
+          <dt>{t("estimate_saved")}</dt>
+          <dd>{n(estimate.cached + estimate.repeated)}</dd>
+        </div>
+        <div>
+          <dt>{t("estimate_cost")}</dt>
+          <dd dir="ltr" className={estimate.free ? "free" : undefined}>
+            {estimate.free
+              ? t(estimate.engine === "offline" ? "estimate_offline" : "estimate_free")
+              : estimate.cost_usd
+                ? range(money(low), money(high))
+                : "?"}
+          </dd>
+        </div>
+      </dl>
+      {estimate.input_tokens > 0 && (
+        <small>
+          {t("estimate_tokens")}{" "}
+          <bdi dir="ltr">{range(n(tokens[0]), n(tokens[1]))}</bdi> · <bdi>{estimate.model}</bdi>
+          {". "}
+          {!estimate.free && t(estimate.calibrated ? "estimate_calibrated" : "estimate_rough")}
+        </small>
+      )}
+      {estimate.engine === "free" && estimate.characters > 4000 && (
+        <p className="notice">{t("estimate_free_limit", { count: n(estimate.characters) })}</p>
+      )}
+      {!estimate.free && !estimate.cost_usd && estimate.model && (
+        <Price model={estimate.model} settings={settings} setSettings={setSettings} />
+      )}
+      <Problem value={problem} />
+      <div className="actions">
+        <button
+          type="button"
+          className="primary big"
+          disabled={busy || !isReady(settings)}
+          onClick={() => void act(async () => onStarted(await api<Job>("POST", `${path}/translate`, {})))}
+        >
+          {t("files_translate")}
+        </button>
+        {!isReady(settings) && <small>{t("setup_needed")}</small>}
+      </div>
+    </section>
+  );
+}
+
+/** Only Claude's prices are known here. */
+function Price(props: { model: string; settings: Settings; setSettings: (settings: Settings) => void }) {
+  const { t } = useText();
+  const [input, setInput] = useState("");
+  const [output, setOutput] = useState("");
+  const [problem, setProblem] = useState<ProblemInfo | null>(null);
+  const box = (label: string, value: string, set: (value: string) => void) => (
+    <Field label={label}>
+      {(id) => (
+        <input id={id} type="number" min="0" max="10000" step="any" dir="ltr" required value={value} onChange={(e) => set(e.target.value)} />
+      )}
+    </Field>
+  );
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        api<Settings>("PATCH", "/settings", { prices: { [props.model]: [Number(input), Number(output)] } }).then(
+          props.setSettings,
+          (error) => setProblem(toProblem(error)),
+        );
+      }}
+    >
+      <small>{t("price_hint")}</small>
+      <div className="row">
+        {box(t("price_input"), input, setInput)}
+        {box(t("price_output"), output, setOutput)}
+      </div>
+      <Problem value={problem} />
+      <div className="actions"><button>{t("price_save")}</button></div>
+    </form>
+  );
+}

@@ -1,0 +1,13 @@
+{
+  // Shown in the Dialogue screen of the sample game
+  "version": "1.2",
+  "scene": "ashen_keep",
+  "lines": [
+    { "id": "gate_01", "speaker": "Aria", "text": "Kael, wake up. The gate is open." },
+    { "id": "gate_02", "speaker": "Kael", "text": "You went in alone? Are you hurt?" },
+    { "id": "gate_03", "speaker": "Aria", "text": "I am fine. But I saw her down there." },
+    { "id": "gate_04", "speaker": "Kael", "text": "Who did you see?" },
+    { "id": "gate_05", "speaker": "Aria", "text": "My sister. She told me not to follow." },
+    { "id": "gate_06", "speaker": "Kael", "text": "Take the <color=#ffd166>old lantern</color>. We leave at dawn." },
+  ]
+}

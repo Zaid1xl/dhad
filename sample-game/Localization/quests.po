@@ -1,0 +1,20 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: en\n"
+
+#. Key: Quest_Sister_Title
+#: /Game/Quests/Sister.Title
+msgctxt "Quests,Quest_Sister_Title"
+msgid "The Lost Sister"
+msgstr ""
+
+msgctxt "Quests,Quest_Sister_Goal"
+msgid "Find the hidden stairs below the keep."
+msgstr ""
+
+msgctxt "Quests,Quest_Sister_Count"
+msgid "%d torch left"
+msgid_plural "%d torches left"
+msgstr[0] ""
+msgstr[1] ""

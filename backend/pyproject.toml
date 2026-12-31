@@ -1,0 +1,40 @@
+[project]
+name = "taarib-backend"
+version = "0.1.0"
+description = "Local translation service for Taarib"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "arabic-reshaper>=3.0.0",
+    "anthropic>=2.25.0",
+    "ctranslate2>=4.9.5",
+    "deep-translator>=1.11.4",
+    "fastapi>=0.170.8",
+    "fonttools>=4.60.0",
+    "google-genai>=3.12.0",
+    "httpx>=0.29.0",
+    "httpx2>=2.18.4",
+    "keyring>=25.7.0",
+    "numpy>=2.6.0",
+    "onnxruntime>=1.32.0",
+    "openai>=3.77.0",
+    "opencv-python-headless>=5.1.0",
+    "python-bidi>=0.6.6",
+    "rapidocr>=3.10.1",
+    "sentencepiece>=0.2.3",
+    "uvicorn>=0.58.0",
+    "windows-capture>=2.0.1",
+]
+
+[tool.uv]
+package = false
+# windows-capture asks for opencv-python, which installs the same files as the headless build.
+override-dependencies = ["opencv-python ; sys_platform == 'never'"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-xdist>=3.9.0",
+]

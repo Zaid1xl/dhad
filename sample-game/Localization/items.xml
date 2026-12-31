@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<items>
+  <!-- icon and id are read by the game -->
+  <item id="lantern" icon="ui/lantern.png">
+    <name>Old Lantern</name>
+    <description>Lights the way &amp; keeps the shadows back.</description>
+  </item>
+  <item id="key" icon="ui/key.png">
+    <name>Rusty Key</name>
+    <description>Opens the <b>north gate</b> of the keep.</description>
+  </item>
+</items>

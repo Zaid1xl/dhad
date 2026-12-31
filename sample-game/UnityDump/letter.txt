@@ -1,0 +1,6 @@
+0 MonoBehaviour Base
+ 0 PPtr<GameObject> m_GameObject
+  0 int m_FileID = 0
+ 1 string m_Name = "Letter_OldKeep"
+ 1 string title = "Old Letter"
+ 1 string body = "If you are reading this, the keep has fallen.\nTake the lantern and go north."

@@ -1,0 +1,7 @@
+Key,English,French
+menu.new,New Game,Nouvelle partie
+menu.continue,Continue,Continuer
+menu.options,Options,Options
+menu.quit,Quit,Quitter
+hud.gold,"You found {0} gold, {1}!","Vous avez {0} or, {1} !"
+hud.press,Press [Button_A] to open the door,Appuyez sur [Button_A]

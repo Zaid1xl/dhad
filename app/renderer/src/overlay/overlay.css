@@ -1,0 +1,49 @@
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+body {
+  margin: 0; overflow: hidden; background: transparent; color: #fff; user-select: none;
+  font: 16px/1.5 "IBM Plex Sans Arabic", "Segoe UI", sans-serif;
+}
+
+.line {
+  position: fixed; display: grid; place-content: center; width: max-content; max-width: 86vw;
+  margin: 0; padding: 4px 20px; border-radius: 8px;
+  font-weight: 500; line-height: 1.55; text-align: center; text-wrap: balance;
+  /* Keeps the text readable when the background is set to fully transparent. */
+  text-shadow: 0 0 3px #000, 0 1px 3px #000, 0 0 8px rgb(0 0 0 / .6);
+}
+.line.failed { color: #f0ab94; }
+.busy {
+  position: fixed; right: 14px; bottom: 14px; width: 9px; height: 9px; border-radius: 50%;
+  background: #e5d9c8; animation: pulse .8s ease-in-out infinite alternate;
+}
+@keyframes pulse { from { opacity: .25; } }
+
+button {
+  padding: 6px 14px; border: 1px solid #6b6359; border-radius: 6px;
+  background: #2a2723; color: inherit; font: inherit; cursor: pointer;
+}
+button:hover:enabled { border-color: #d6c5b0; }
+button:disabled { opacity: .55; }
+button.primary { background: #e5d9c8; border-color: #e5d9c8; color: #1a1816; font-weight: 700; }
+kbd { font: .8em Consolas, monospace; opacity: .8; }
+.bar {
+  position: fixed; left: 50%; translate: -50%; z-index: 2; display: flex; align-items: center;
+  gap: 12px; width: max-content; max-width: 96vw; padding: 8px 8px 8px 16px; border-radius: 10px;
+  background: #161513; box-shadow: 0 4px 20px rgb(0 0 0 / .5); cursor: default;
+}
+[dir="rtl"] .bar { padding: 8px 16px 8px 8px; }
+
+.region { position: fixed; inset: 0; background-size: 100% 100%; cursor: crosshair; overflow: hidden; touch-action: none; }
+.region .frame { position: absolute; outline: 2px solid #e5d9c8; box-shadow: 0 0 0 200vmax rgb(16 15 13 / .55); }
+
+.patch {
+  position: fixed; display: grid; align-content: center; overflow: hidden;
+  padding: 0 4px; border: 0; border-radius: 3px; font-weight: 500; line-height: 1.35; text-align: start;
+}
+.patch:hover { outline: 2px solid #e5d9c8; }
+.patch.waiting { background: rgb(229 217 200 / .25); animation: pulse .8s ease-in-out infinite alternate; }
+/* Not fully invisible: Windows passes clicks through fully transparent pixels. */
+.patch.lifted { background: rgb(0 0 0 / .02) !important; outline: 1px dashed #e5d9c8; }
+.patch.lifted span { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) { .busy, .patch.waiting { animation: none; } }

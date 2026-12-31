@@ -1,0 +1,38 @@
+# The Windows installer. Build it with `npm run build:exe`.
+appId: app.dhad.desktop # never change it: Windows would treat the next version as another program
+productName: Dhad
+copyright: Dhad
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**
+  - package.json
+extraResources:
+  - from: dist/python # made by build/make_backend.py
+    to: python
+electronLanguages: [en-US, ar]
+npmRebuild: false
+publish: null
+win:
+  target: [{ target: nsis, arch: x64 }]
+  icon: build/icon.ico
+nsis:
+  artifactName: Dhad-Setup-${version}.exe
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  # Windows shows one name, in English. Inside the app the name follows the interface language.
+  shortcutName: Dhad
+  uninstallDisplayName: Dhad
+  include: build/installer.nsh
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerSidebar: build/installer.bmp
+  uninstallerSidebar: build/installer.bmp
+  installerLanguages: [en_US, ar_SA]
+  # Settings, translations and the backups of original game files stay after uninstalling.
+  deleteAppDataOnUninstall: false
+  differentialPackage: false

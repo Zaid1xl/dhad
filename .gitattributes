@@ -1,0 +1,2 @@
+# Keep every file byte for byte: the install script needs CRLF, and the tests compare exact bytes.
+* -text
