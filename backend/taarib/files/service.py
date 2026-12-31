@@ -18,7 +18,7 @@ from .text import FileError, decode, encode
 from .workspace import Workspace, sha
 
 # Failures of one line. Any other means the rest would fail too, so the batch stops.
-_LINE_ERRORS = ("tags", "bad_output", "refusal", "truncated")
+_LINE_ERRORS = ("tags", "foreign", "no_reply", "bad_output", "refusal", "truncated")
 _SLICE = 90  # three requests at a time for AI engines
 _SMALL_SLICE = 10  # engines that take one line at a time report progress more often
 
@@ -300,10 +300,12 @@ class FileService:
                 # Repeated lines were answered once.
                 fresh = {(row["source"], row["speaker"]) for row, r in kept if r["status"] == "translated"}
                 answered += sum(_answer(source) for source, _ in fresh)
-                job["done"] += len(kept)
-                job["errors"] += sum(r["error"] is not None for _, r in kept)
+                failed = sum(r["error"] is not None for _, r in kept)
+                job["done"] += len(kept) - failed  # translated, so a failure never counts as done
+                job["errors"] += failed
+                seen = job["done"] + job["errors"]
                 spent = time.monotonic() - started
-                job["seconds_left"] = round(spent / max(job["done"], 1) * (job["total"] - job["done"]))
+                job["seconds_left"] = round(spent / max(seen, 1) * (job["total"] - seen))
                 if fatal:
                     job.update(status="failed", problem=fatal)
                     break

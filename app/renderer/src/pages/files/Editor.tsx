@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api";
 import { toProblem, useText } from "../../strings";
 import { Advanced, Field, Problem, type ProblemInfo, Tagged } from "../../ui";
+import { reasonOf } from "./outcome";
 import type { GameFile, GameString, TabProps } from "./types";
 
 const PAGE_SIZE = 50;
@@ -110,7 +111,7 @@ export function Editor(props: {
               ) : (
                 <>
                   {row.error ? (
-                    <Problem value={row.error} />
+                    <Problem value={reasonOf(row.error, { missing: t("reason_missing"), unexpected: t("reason_unexpected") })} />
                   ) : (
                     <p dir="rtl" lang="ar"><Tagged text={row.target} tags={row.tags} /></p>
                   )}

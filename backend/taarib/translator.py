@@ -12,6 +12,12 @@ from .store import Store, digest
 CHUNK_LINES = 30
 CHUNK_CHARS = 6000
 PARALLEL_CALLS = 3
+# Replies that are worth another try, line by line. After any other error the engine is not usable.
+_UNREADABLE = ("bad_output", "truncated")
+
+_LETTERS = re.compile(r"[^\W\d_]+")
+_NOT_ARABIC = re.compile(r"[^\W\d_\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]+")
+_MARKERS = re.compile(r"⟦\d+⟧")
 
 
 @dataclass
@@ -31,11 +37,34 @@ class Job:
     key: str
     line_key: str
     slots: list[int] = field(default_factory=list)
+    code: str = "tags"  # why the last attempt failed, and the detail
     problem: str = ""
 
 
 def _mentions(term: str, text: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(term)}(?!\w)", text, re.IGNORECASE) is not None
+
+
+def _foreign(job: Job, text: str) -> list[str]:
+    """Letters of other languages that small models slip into the Arabic, such as "sistري" or
+    Chinese. Latin words that the original or the glossary has, such as "HP", are fine."""
+    own = [job.line.text, job.line.speaker, *(t["target"] for t in job.terms)]
+    known = {word.casefold() for part in own for word in _LETTERS.findall(part)}
+    found = _NOT_ARABIC.findall(_MARKERS.sub(" ", text))
+    return [letters for letters in dict.fromkeys(found) if letters.casefold() not in known]
+
+
+def _hint(job: Job) -> str:
+    """Tells the model what was wrong and what the answer needs, word for word."""
+    # Not which letters: a small model would only repeat them.
+    problem = "it had letters of another language" if job.code == "foreign" else job.problem
+    hint = f"The previous attempt was rejected: {problem}."
+    if job.protected.tokens:
+        needed = ", ".join(f"⟦{n}⟧" for n in range(len(job.protected.tokens)))
+        hint += f" The Arabic must contain each of these exactly once, copied verbatim: {needed}."
+    if job.code == "foreign":
+        hint += " Use Arabic letters only."
+    return hint
 
 
 def chunks_of(jobs: list[Job]) -> list[list[Job]]:
@@ -89,7 +118,7 @@ def request_for(chunk: list[Job], history: list[dict] | None = None) -> str:
         if job.line.context:
             entry["context"] = job.line.context
         if job.problem:
-            entry["fix"] = f"The previous attempt was rejected: {job.problem}."
+            entry["fix"] = _hint(job)
         request.append(entry)
         terms.update({t["id"]: t for t in job.terms})
     return prompts.user_prompt(request, list(terms.values()), history)
@@ -130,6 +159,8 @@ async def translate(
         if job.slots[0] != slot:
             continue  # handled where the line first appeared
         hit = store.find(job.key, job.line_key) if not force or keep_edits else None
+        if hit and not hit["edited"] and provider.uses_history and _foreign(job, protect(hit["target"], pattern).text):
+            hit = None  # saved before this was checked
         if hit and (not force or hit["edited"]):
             missed = _missed(job.terms, job.line.text, hit["target"])
             for same in job.slots:
@@ -138,7 +169,7 @@ async def translate(
         jobs.append(job)
 
     gate = asyncio.Semaphore(PARALLEL_CALLS)
-    system = prompts.system_prompt(style, game["name"], game["notes"])
+    system = prompts.system_prompt(style, game["name"], game["notes"], provider.short_brief)
 
     async def ask(chunk: list[Job]) -> list[Job]:
         """Translate a chunk and store the good lines. Returns the lines that came back broken."""
@@ -155,13 +186,18 @@ async def translate(
 
         broken = []
         for number, job in enumerate(chunk):
+            text = answers.get(number, "").strip()
+            job.problem = ""
             try:
-                text = answers.get(number, "").strip()
-                if not text:
-                    raise TagError("no translation was returned")
-                target = restore(text, job.protected)
+                target = restore(text, job.protected) if text else ""
             except TagError as error:
-                job.problem = str(error)
+                job.code, job.problem = "tags", str(error)
+            else:
+                if not text:
+                    job.code, job.problem = "no_reply", "no translation was returned"
+                elif provider.uses_history and (letters := _foreign(job, text)):
+                    job.code, job.problem = "foreign", " ".join(letters)
+            if job.problem:
                 broken.append(job)
                 continue
             if force:
@@ -185,23 +221,25 @@ async def translate(
                 results[slot] = _result(target, "translated", row_id, missed)
         return broken
 
-    async def run(chunk: list[Job]) -> None:
-        pending = chunk
+    async def attempt(chunk: list[Job]) -> list[Job]:
+        """Like ask, but an unreadable reply counts as broken lines. Returns those to try again."""
         try:
-            pending = await ask(chunk)
-            if pending:
-                pending = await ask(pending)
-            code, message = "tags", None
+            return await ask(chunk)
         except ProviderError as error:
-            code, message = error.code, str(error)
-        for job in pending:
-            for slot in job.slots:
-                results[slot] = _result(job.line.text, "error") | {
-                    "error": {
-                        "code": code,
-                        "message": message or explain(job.problem, job.protected),
-                    }
-                }
+            for job in chunk:
+                job.code, job.problem = error.code, str(error)
+            return chunk if error.code in _UNREADABLE else []
+
+    async def run(chunk: list[Job]) -> None:
+        pending = await attempt(chunk)
+        for _ in range(provider.retries):
+            # Alone, so one difficult line cannot spoil the others, and the hint is about it only.
+            pending = sum(await asyncio.gather(*(attempt([job]) for job in pending)), [])
+        for job in chunk:
+            if results[job.slots[0]] is None:
+                error = {"code": job.code, "message": explain(job.problem, job.protected)}
+                for slot in job.slots:
+                    results[slot] = _result(job.line.text, "error") | {"error": error}
 
     await asyncio.gather(*(run(chunk) for chunk in chunks_of(jobs)))
     return [

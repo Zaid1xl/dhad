@@ -244,6 +244,9 @@ def test_broken_lines_do_not_stop_the_batch(api, fake, project):  # noqa: F811
     fake.reply = lambda line: "نص بلا وسوم"
     job = batch(api, project)
     assert job["status"] == "finished" and job["errors"] == 2
+    assert job["done"] == job["total"] - 2  # a failure is not a translation
+    [view] = ok(api.get(f"/api/files/projects/{project}"))["files"]
+    assert (view["done"], view["errors"]) == (job["done"], 2)
     assert rows(api, file["id"], only="error")[0]["error"]["code"] == "tags"
 
 

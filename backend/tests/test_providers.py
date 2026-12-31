@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -16,6 +17,7 @@ from taarib.providers.openai import OpenAIProvider
 
 ANSWER = {"translations": [{"id": 0, "text": "مرحبا"}]}
 TEXT = json.dumps(ANSWER, ensure_ascii=False)
+USER = json.dumps({"lines": [{"id": 0, "text": "Hello"}]})
 
 
 @pytest.fixture
@@ -43,7 +45,7 @@ def server():
 
 
 def complete(provider, model="m"):
-    return asyncio.run(provider.complete("sys", "user", prompts.SCHEMA, model, "low"))
+    return asyncio.run(provider.complete("sys", USER, prompts.SCHEMA, model, "low"))
 
 
 def claude_reply(stop="end_turn"):
@@ -123,30 +125,88 @@ def test_gemini(server):
     assert "translations" in json.dumps(server["body"]["generationConfig"])
 
 
-def test_ollama(server):
-    server["reply"] = {
-        "message": {"role": "assistant", "content": TEXT},
-        "done_reason": "stop",
-        "prompt_eval_count": 7,
-        "eval_count": 3,
-    }
-    result = complete(OllamaProvider(server["url"]))
-    assert result.data == ANSWER and server["body"]["format"] == prompts.SCHEMA
-    assert server["body"]["think"] is False  # qwen3 would think for seconds before each subtitle
-
-
-def test_ollama_model_without_a_thinking_switch(server, monkeypatch):
+def ollama(monkeypatch, answer, lines, **payload):
+    """Runs lines through a stand-in for the model. `answer` gets the text and the request."""
     sent = []
 
     async def call(self, method, path, body=None):
-        sent.append(dict(body))
-        if "think" in body:
-            raise ProviderError("provider", '"m" does not support thinking')
-        return {"message": {"content": TEXT}, "done_reason": "stop"}
+        sent.append(json.loads(json.dumps(body)))
+        reply = answer(body["messages"][-1]["content"], body)
+        if isinstance(reply, dict):
+            return reply
+        usage = {"prompt_eval_count": 7, "eval_count": 3}
+        return {"message": {"content": reply}, "done_reason": "stop", **usage}
 
     monkeypatch.setattr(OllamaProvider, "_call", call)
-    assert complete(OllamaProvider(server["url"])).data == ANSWER
-    assert ["think" in body for body in sent] == [True, False]
+    user = json.dumps({"lines": [{"id": n, **line} for n, line in enumerate(lines)], **payload})
+    done = asyncio.run(OllamaProvider("http://x").complete("rules", user, prompts.SCHEMA, "m", "low"))
+    return [t["text"] for t in done.data["translations"]], sent, done.usage
+
+
+def test_ollama_gets_one_text_at_a_time_and_simple_markers(monkeypatch):
+    lines = [{"text": "Open ⟦0⟧"}, {"text": "Quit"}]
+    texts, sent, usage = ollama(monkeypatch, lambda text, _: text.replace("Open", "افتح"), lines)
+    assert texts == ["افتح ⟦0⟧", "Quit"]
+    assert sorted(b["messages"][-1]["content"] for b in sent) == ["Open {0}", "Quit"]
+    assert all(b["think"] is False and b["options"]["num_predict"] < 200 for b in sent)
+    assert usage["input_tokens"] == 14 and usage["output_tokens"] == 6
+
+
+def test_ollama_never_sees_line_breaks(monkeypatch):
+    lines = [
+        {"text": "Stay here.⟦0⟧Hide now.", "markers": {"⟦0⟧": "\\n"}},
+        {"text": "Ten years ago, the snow⟦0⟧buried our village.", "markers": {"⟦0⟧": "\n"}},
+    ]
+    answers = {
+        "Stay here.": "ابق هنا.",
+        "Hide now.": "اختبئ الآن.",
+        "Ten years ago, the snow buried our village.": "قبل عشر سنوات دفن الثلج قريتنا.",
+    }
+    texts, _, _ = ollama(monkeypatch, lambda text, _: answers[text], lines)
+    assert texts[0] == "ابق هنا.⟦0⟧اختبئ الآن."
+    assert texts[1].replace("⟦0⟧", " ") == answers["Ten years ago, the snow buried our village."]
+
+
+def test_ollama_retry_is_held_to_arabic_and_the_markers(monkeypatch):
+    def answer(text, body):
+        pattern = body["format"]["properties"]["arabic"]["pattern"]
+        assert re.search(pattern, "اضغط {0} لفتح {1}الباب{2}")
+        assert not re.search(pattern, "اضغط {0} لفتح الباب{1}")
+        assert not re.search(pattern, "اضغط {0} لفتح {1}الdoor{2}")
+        return json.dumps({"arabic": "اضغط {0} لفتح {1}الباب{2}"})
+
+    line = {"text": "Press ⟦0⟧ to open the ⟦1⟧door⟦2⟧", "fix": "Keep ⟦0⟧, ⟦1⟧, ⟦2⟧."}
+    texts, [body], _ = ollama(monkeypatch, answer, [line])
+    assert texts == ["اضغط ⟦0⟧ لفتح ⟦1⟧الباب⟦2⟧"]
+    assert "Keep {0}, {1}, {2}." in body["messages"][0]["content"]
+
+
+def test_ollama_keeps_good_lines_when_one_runs_away(monkeypatch):
+    def answer(text, _):
+        return {"message": {"content": "ا ا ا"}, "done_reason": "length"} if text == "Bad" else "جيد"
+
+    assert ollama(monkeypatch, answer, [{"text": "Bad"}, {"text": "Good"}])[0] == ["جيد"]
+    with pytest.raises(ProviderError) as caught:
+        ollama(monkeypatch, answer, [{"text": "Bad"}])
+    assert caught.value.code == "truncated"
+
+
+def test_ollama_glossary_and_speaker_reach_the_model(monkeypatch):
+    terms = [{"term": "Vault", "arabic": "القبو"}, {"term": "Keep", "arabic": "الحصن"}]
+    line = {"text": "Open the vault", "speaker": "Kael"}
+    _, [body], _ = ollama(monkeypatch, lambda *_: "افتح القبو", [line], glossary=terms)
+    brief = body["messages"][0]["content"]
+    assert "القبو" in brief and "Kael" in brief and "الحصن" not in brief
+
+
+def test_ollama_model_without_a_thinking_switch(monkeypatch):
+    def answer(_, body):
+        if "think" in body:
+            raise ProviderError("provider", '"m" does not support thinking')
+        return "مرحبا"
+
+    texts, sent, _ = ollama(monkeypatch, answer, [{"text": "Hello"}])
+    assert texts == ["مرحبا"] and ["think" in body for body in sent] == [True, False]
 
 
 @pytest.mark.parametrize(

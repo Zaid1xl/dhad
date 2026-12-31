@@ -52,8 +52,13 @@ def estimate(
         return result
 
     chunks = chunks_of(fresh)
-    brief = tokens(prompts.system_prompt(game["style"], game["name"], game["notes"]))
-    sent = sum(brief + tokens(request_for(chunk)) for chunk in chunks)
+    local = engine == "ollama"
+    brief = tokens(prompts.system_prompt(game["style"], game["name"], game["notes"], local))
+    if local:  # one request for each text, with the examples
+        brief += sum(tokens(english + arabic) for english, arabic in prompts.LOCAL_EXAMPLES)
+        sent = sum(brief + tokens(job.protected.text) for job in fresh)
+    else:
+        sent = sum(brief + tokens(request_for(chunk)) for chunk in chunks)
     answer = sum(_answer(job.line.text) for job in fresh)
     ratio = settings["calibration"].get(f"{model}|{effort}")
     low, high = (ratio, ratio) if ratio else (1.0, _THINKING[effort])

@@ -3,6 +3,7 @@ import { api, type Game, GENERAL_GAME, isReady, type Settings } from "../../api"
 import { toProblem, useText } from "../../strings";
 import { Advanced, ConfirmButton, Field, GameSelect, Problem, type ProblemInfo } from "../../ui";
 import { Editor } from "./Editor";
+import { isCurrent, outcomeOf, startLabel } from "./outcome";
 import type { Estimate, Found, Job, TabProps } from "./types";
 
 type Props = TabProps & {
@@ -23,7 +24,7 @@ export function TextTab(props: Props) {
   const file = project.files.find((f) => f.id === open);
 
   if (file) {
-    return <Editor key={file.id} {...{ file, act }} version={job?.done ?? 0} onClose={() => setOpen(null)} />;
+    return <Editor key={file.id} {...{ file, act }} version={job ? job.done + job.errors : 0} onClose={() => setOpen(null)} />;
   }
   if (adding || project.files.length === 0) {
     return <AddFiles {...{ project, act, busy }} onDone={() => setAdding(false)} />;
@@ -181,14 +182,17 @@ function Progress({ job }: { job: Job }) {
   return (
     <section className="panel estimate">
       <label className="download">
-        <span role="status">{t("files_progress", { done: n(job.done), total: n(job.total) })}</span>
-        <progress value={job.done} max={Math.max(job.total, 1)} />
+        <span role="status">
+          {t("files_progress", { done: n(job.done), total: n(job.total) })}
+          {job.errors > 0 && <span className="status error"> · {t("files_job_errors", { count: n(job.errors) })}</span>}
+        </span>
+        <progress value={job.done + job.errors} max={Math.max(job.total, 1)} />
       </label>
       <div className="actions">
         <button type="button" className="big stop" onClick={() => void api("DELETE", "/files/job")}>
           {t("live_stop")}
         </button>
-        {minutes !== null && job.done > 0 && <small>{t("files_minutes", { count: n(minutes) })}</small>}
+        {minutes !== null && job.done + job.errors > 0 && <small>{t("files_minutes", { count: n(minutes) })}</small>}
       </div>
     </section>
   );
@@ -205,7 +209,7 @@ function Start({ project, settings, setSettings, act, busy, job, onStarted }: Pr
   const [problem, setProblem] = useState<ProblemInfo | null>(null);
   const path = `/files/projects/${project.id}`;
   const model = settings.models[settings.provider];
-  const revision = `${project.game_id} ${project.files.map((f) => `${f.id}:${f.done}/${f.strings}`)}`;
+  const revision = `${project.game_id} ${project.files.map((f) => `${f.id}:${f.done}/${f.strings}/${f.errors}`)}`;
 
   useEffect(() => {
     let left = false;
@@ -218,14 +222,18 @@ function Start({ project, settings, setSettings, act, busy, job, onStarted }: Pr
     };
   }, [path, revision, settings.provider, model, settings.effort, settings.prices]);
 
-  const ended = job && (
+  const failed = project.files.reduce((sum, f) => sum + f.errors, 0);
+  const outcome = job && outcomeOf(job);
+  const ended = job && outcome && isCurrent(job, failed) && (
     <>
-      <p role="status" className={job.status === "finished" ? "status cached" : "status"}>
-        {t(`files_job_${job.status}`, { done: n(job.done), total: n(job.total) })}
+      <div role="status" className={`outcome ${outcome.tone}`}>
+        {t(outcome.text, { done: n(job.done), total: n(job.total) })}
+        {outcome.failed > 0 && <> · {t("files_job_errors", { count: n(outcome.failed) })}</>}
         {job.tokens > 0 && (
-          <> · <bdi>{t("files_spent", { tokens: n(job.tokens), cost: job.cost_usd === null ? "—" : money(job.cost_usd) })}</bdi></>
+          <small>{t("files_spent", { tokens: n(job.tokens), cost: job.cost_usd === null ? "—" : money(job.cost_usd) })}</small>
         )}
-      </p>
+        {outcome.failed > 0 && <small>{t("files_failed_hint")}</small>}
+      </div>
       <Problem value={job.problem} />
     </>
   );
@@ -286,7 +294,7 @@ function Start({ project, settings, setSettings, act, busy, job, onStarted }: Pr
           disabled={busy || !isReady(settings)}
           onClick={() => void act(async () => onStarted(await api<Job>("POST", `${path}/translate`, {})))}
         >
-          {t("files_translate")}
+          {t(startLabel(estimate.strings, failed), { count: n(estimate.strings) })}
         </button>
         {!isReady(settings) && <small>{t("setup_needed")}</small>}
       </div>

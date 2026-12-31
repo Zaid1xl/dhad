@@ -18,6 +18,7 @@ _FIRST_TERM = 900  # glossary markers, far above the numbers the pipeline uses
 
 class MachineProvider(Provider):
     uses_history = False
+    retries = 1  # the answer rarely changes, and a hint means nothing to it
     model: str
     parallel = 4  # lines at once
 

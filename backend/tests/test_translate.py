@@ -88,13 +88,14 @@ def test_speaker_and_style_have_their_own_entries(api, fake):
     assert len(fake.requests) == 3
 
 
-def test_broken_tags_are_retried_once_then_reported(api, fake):
+def test_broken_tags_are_retried_twice_then_reported(api, fake):
     fake.reply = lambda line: "مرحبا ⟦0⟧" if "fix" in line else "مرحبا"
     assert run(api, "Hello {0}")[0]["text"] == "مرحبا {0}"
     fake.reply = lambda line: "مرحبا"
     [line] = run(api, "Bye {0}")
     assert line["status"] == "error" and line["error"]["code"] == "tags"
     assert line["text"] == "Bye {0}" and line["error"]["message"] == "missing {0}"
+    assert len(fake.requests) == 5  # two for Hello, then one attempt and two retries
     assert api.get("/api/memory").json()["total"] == 1  # the failure was not cached
 
 
@@ -102,6 +103,46 @@ def test_only_broken_lines_are_retried(api, fake):
     fake.reply = lambda line: "نص" if "fix" not in line else "نص ⟦0⟧"
     assert [r["status"] for r in run(api, "Fine", "Broken {0}")] == ["translated"] * 2
     assert len(fake.requests[1]["lines"]) == 1
+
+
+def test_each_broken_line_is_retried_alone_with_the_exact_markers(api, fake):
+    fake.reply = lambda line: line["text"].replace("Take", "خذ") if "fix" in line else "خذ"
+    result = run(api, "Take <b>{0}</b>", "Take {1}", "Take")
+    assert [r["text"] for r in result] == ["خذ <b>{0}</b>", "خذ {1}", "خذ"]
+    first, *retries = fake.requests
+    assert len(first["lines"]) == 3 and [len(r["lines"]) for r in retries] == [1, 1]
+    hint = next(r["lines"][0]["fix"] for r in retries if "⟦2⟧" in r["lines"][0]["text"])
+    assert "missing ⟦0⟧, ⟦1⟧, ⟦2⟧" in hint and "verbatim: ⟦0⟧, ⟦1⟧, ⟦2⟧" in hint
+
+
+@pytest.mark.parametrize("code", ["bad_output", "truncated"])
+def test_an_unreadable_batch_is_retried_line_by_line(api, fake, code):
+    answer = fake.complete
+
+    async def complete(system, user, *rest):
+        if len(json.loads(user)["lines"]) > 1:
+            raise ProviderError(code)
+        return await answer(system, user, *rest)
+
+    fake.complete = complete
+    assert [r["status"] for r in run(api, "One", "Two {0}", "Three")] == ["translated"] * 3
+
+
+def test_other_errors_are_not_retried(api, fake):
+    fake.error = ProviderError("auth", "bad key")
+    [line] = run(api, "Hello")
+    assert line["error"]["code"] == "auth" and len(fake.requests) == 1
+
+
+def test_letters_of_another_language_are_rejected(api, fake):
+    fake.reply = lambda line: "أختي" if "fix" in line else "sistي"
+    assert run(api, "My sister")[0]["text"] == "أختي"
+    assert "sist" not in fake.requests[1]["lines"][0]["fix"]  # it would only repeat them
+    fake.reply = lambda line: "انظر 계단"
+    [line] = run(api, "See the stairs")
+    assert line["error"] == {"code": "foreign", "message": "계단"}
+    fake.reply = lambda line: "استعد 50 HP"
+    assert run(api, "Restore 50 HP")[0]["status"] == "translated"  # the original has it too
 
 
 def test_glossary_reaches_the_model_only_when_used(api, fake):

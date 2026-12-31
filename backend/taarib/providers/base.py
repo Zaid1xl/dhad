@@ -30,6 +30,8 @@ class Completion:
 class Provider(ABC):
     name: str
     uses_history = True  # False: earlier lines are neither sent nor part of the cache key
+    short_brief = False  # True: small models, which lose track of long instructions
+    retries = 2  # for a line that came back broken, each time alone and with the reason
 
     @abstractmethod
     async def complete(
