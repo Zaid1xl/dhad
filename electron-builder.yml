@@ -11,6 +11,8 @@ files:
 extraResources:
   - from: dist/python # made by build/make_backend.py
     to: python
+  - LICENSE
+  - THIRD_PARTY_LICENSES.md
 electronLanguages: [en-US, ar]
 npmRebuild: false
 publish: null

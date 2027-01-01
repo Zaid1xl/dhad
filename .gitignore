@@ -38,6 +38,8 @@ secrets*.json
 
 # Personal editor and system files
 .claude/
+CLAUDE.md
+CLAUDE.local.md
 .vscode/
 .idea/
 Thumbs.db
