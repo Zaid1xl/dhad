@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api";
 import { toProblem, useText } from "../../strings";
-import { Advanced, Field, Problem, type ProblemInfo, Tagged } from "../../ui";
+import { Advanced, Field, FilePath, Problem, type ProblemInfo, Tagged } from "../../ui";
 import { reasonOf } from "./outcome";
+import { toTop } from "./review";
 import type { GameFile, GameString, TabProps } from "./types";
 
 const PAGE_SIZE = 50;
@@ -20,10 +21,11 @@ export function Editor(props: {
   const [query, setQuery] = useState("");
   const [only, setOnly] = useState<(typeof FILTERS)[number]>("all");
   const [offset, setOffset] = useState(0);
-  const [page, setPage] = useState<{ total: number; rows: GameString[] } | null>(null);
+  const [page, setPage] = useState<{ total: number; failed: number; rows: GameString[] } | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
   const [working, setWorking] = useState<number | null>(null);
   const [problem, setProblem] = useState<ProblemInfo | null>(null);
+  const root = useRef<HTMLDivElement>(null);
   const columns = `${file.options.source} ${file.options.target}`;
 
   const load = useCallback(async () => {
@@ -40,6 +42,15 @@ export function Editor(props: {
     return () => clearTimeout(timer);
   }, [load, query, props.version, columns]);
 
+  function turn(to: number) {
+    setOffset(to);
+    toTop(root.current);
+  }
+  function show(filter: typeof only) {
+    setOnly(filter);
+    setOffset(0);
+  }
+
   async function change(row: GameString, action: () => Promise<unknown>) {
     setWorking(row.id);
     try {
@@ -53,10 +64,10 @@ export function Editor(props: {
   }
 
   return (
-    <div className="editor">
+    <div className="editor" ref={root}>
       <div className="actions">
         <button type="button" onClick={() => void act(async () => props.onClose())}>{t("files_back")}</button>
-        <strong dir="ltr">{file.path}</strong>
+        <strong><FilePath path={file.path} /></strong>
       </div>
       <div className="row">
         <Field label={t("files_search")}>
@@ -78,16 +89,25 @@ export function Editor(props: {
             <select
               id={id}
               value={only}
-              onChange={(e) => {
-                setOnly(e.target.value as typeof only);
-                setOffset(0);
-              }}
+              onChange={(e) => show(e.target.value as typeof only)}
             >
               {FILTERS.map((f) => <option key={f} value={f}>{t(`filter_${f}`)}</option>)}
             </select>
           )}
         </Field>
       </div>
+      {page && (page.failed > 0 || only === "error") && (
+        <div className="actions">
+          <button
+            type="button"
+            className="failed-only"
+            aria-pressed={only === "error"}
+            onClick={() => show(only === "error" ? "all" : "error")}
+          >
+            {t("failed_only", { count: n(page.failed) })}
+          </button>
+        </div>
+      )}
       {file.options.columns && (
         <Advanced label={t("columns")}>
           <Columns file={file} act={act} />
@@ -156,9 +176,9 @@ export function Editor(props: {
       </ol>
       {page && page.total > PAGE_SIZE && (
         <div className="actions">
-          <button type="button" disabled={offset === 0} onClick={() => setOffset(offset - PAGE_SIZE)}>{t("previous")}</button>
+          <button type="button" disabled={offset === 0} onClick={() => turn(offset - PAGE_SIZE)}>{t("previous")}</button>
           <bdi>{n(offset + 1)}–{n(Math.min(offset + PAGE_SIZE, page.total))} / {n(page.total)}</bdi>
-          <button type="button" disabled={offset + PAGE_SIZE >= page.total} onClick={() => setOffset(offset + PAGE_SIZE)}>{t("next")}</button>
+          <button type="button" disabled={offset + PAGE_SIZE >= page.total} onClick={() => turn(offset + PAGE_SIZE)}>{t("next")}</button>
         </div>
       )}
     </div>

@@ -34,6 +34,21 @@ def find(root: Path) -> list[str]:
     return sorted(found)
 
 
+@lru_cache(64)
+def letters(data: bytes) -> frozenset[int]:
+    """The characters a font file can show."""
+    try:
+        with TTFont(io.BytesIO(data), lazy=True, fontNumber=0) as font:
+            return frozenset(font.getBestCmap() or ())
+    except (TTLibError, KeyError, AssertionError, OSError, ValueError, TypeError) as error:
+        raise FileError("bad_font", str(error))
+
+
+def covers(known) -> tuple[bool, bool]:
+    """Whether these characters are enough for Arabic, and for the joined shapes of the legacy fix."""
+    return all(c in known for c in _LETTERS), all(c in known for c in _SHAPES)
+
+
 @lru_cache(512)
 def _describe(data: bytes) -> dict:
     try:
@@ -56,7 +71,7 @@ def describe(data: bytes) -> dict:
 def replacement(choice: str, replaced: str) -> bytes:
     """`choice` is a bundled font's id or the path of the user's own font."""
     if font := BUNDLED.get(choice):
-        bold = re.search(r"bold|black|heavy", Path(replaced).stem, re.IGNORECASE)
+        bold = re.search(r"bold|black|heavy|(?<![a-z])bd(?![a-z])", Path(replaced).stem, re.IGNORECASE)
         return (_FOLDER / font["bold" if bold else "regular"]).read_bytes()
     if not choice.lower().endswith(SUFFIXES):
         raise FileError("bad_font")

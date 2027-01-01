@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { useText } from "../../strings";
-import { Advanced, ConfirmButton, Field } from "../../ui";
-import type { FileResult, TabProps } from "./types";
+import { Advanced, ConfirmButton, Field, FilePath } from "../../ui";
+import type { FileResult, FontFile, TabProps } from "./types";
 
 export function Failures({ results }: { results: FileResult[] }) {
   const { problem } = useText();
@@ -11,9 +11,32 @@ export function Failures({ results }: { results: FileResult[] }) {
   return (
     <ul className="problem" role="alert">
       {failed.map((r) => (
-        <li key={r.path}><bdi dir="ltr">{r.path}</bdi>: {problem(r.error!.code)}</li>
+        <li key={r.path}><FilePath path={r.path} />: {problem(r.error!.code)}</li>
       ))}
     </ul>
+  );
+}
+
+/** TextMeshPro and Unity's older text do not join Arabic letters themselves. */
+export function LegacyHint({ project, busy, act }: TabProps) {
+  const { t } = useText();
+  if (project.legacy) return null;
+  return (
+    <div className="notice stacked small">
+      <strong>{t("unity_legacy")}</strong>
+      <p>{t("unity_legacy_hint")}</p>
+      <div className="actions">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            void act(async () => void (await api("PATCH", `/files/projects/${project.id}`, { legacy: true })))
+          }
+        >
+          {t("unity_legacy_on")}
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -22,13 +45,22 @@ export function InstallTab({ project, busy, act }: TabProps) {
   const [results, setResults] = useState<FileResult[]>([]);
   const [last, setLast] = useState<"install_ok" | "restore_ok">("install_ok");
   const [zip, setZip] = useState<string | null>(null);
+  const [fonts, setFonts] = useState<FontFile[] | null>(null);
   const path = `/files/projects/${project.id}`;
+  useEffect(() => {
+    let left = false;
+    void api<FontFile[]>("GET", `${path}/fonts`).then((found) => left || setFonts(found), () => {});
+    return () => {
+      left = true;
+    };
+  }, [path]);
   const done = project.files.reduce((sum, f) => sum + f.done, 0);
   const total = project.files.reduce((sum, f) => sum + f.strings, 0);
   const installed = project.installed;
   const changed = installed.some((f) => f.state === "changed");
   const outdated = project.files.some((f) => f.state === "outdated");
-  const hasFont = installed.some((f) => f.kind === "font");
+  const hasFont = installed.some((f) => f.kind === "font" || f.kind === "unity");
+  const embedded = fonts?.some((f) => f.kind !== "file");
 
   const run = (action: () => Promise<FileResult[]>, success: "install_ok" | "restore_ok") =>
     act(async () => {
@@ -61,9 +93,22 @@ export function InstallTab({ project, busy, act }: TabProps) {
           </button>
           <small>{t(done === 0 ? "install_nothing" : done < total ? "install_hint" : "install_hint_all", { done: n(done), total: n(total) })}</small>
           {outcome("install_ok")}
+          {embedded && !hasFont && !fonts!.some((f) => f.kind !== "file" && f.arabic) && (
+            <div className="notice stacked small">
+              <strong>{t("fonts_packed")}</strong>
+              <p>{t("fonts_lacking_hint")}</p>
+            </div>
+          )}
+          {fonts?.length === 0 && (
+            <div className="notice stacked small">
+              <strong>{t("fonts_packed")}</strong>
+              <p>{t("fonts_packed_hint")}</p>
+            </div>
+          )}
         </li>
         <li>
           <h2>{t("arabic_look")}</h2>
+          {installed.some((f) => f.kind === "unity") && <LegacyHint {...{ project, busy, act }} />}
           <label className="check">
             <input
               type="checkbox"
@@ -77,6 +122,7 @@ export function InstallTab({ project, busy, act }: TabProps) {
             {t("legacy")}
           </label>
           <small>{t("legacy_hint")}</small>
+          <small>{t("legacy_not_boxes")}</small>
           {Boolean(project.legacy) && (
             <Field label={t("wrap")} hint={t("wrap_hint")}>
               {(id) => (
@@ -131,9 +177,9 @@ export function InstallTab({ project, busy, act }: TabProps) {
           <ul className="list ticks">
             {installed.map((f) => (
               <li key={f.path}>
-                <span dir="ltr">{f.path}</span>
+                <span><FilePath path={f.path} /></span>
                 <small className={f.state === "applied" ? "status cached" : "status error"}>
-                  {t(f.state === "applied" ? (f.kind === "font" ? "patched_font" : "patched_text") : f.state === "changed" ? "files_changed" : "error_file_missing")}
+                  {t(f.state === "applied" ? `patched_${f.kind}` : f.state === "changed" ? "files_changed" : "error_file_missing")}
                 </small>
               </li>
             ))}

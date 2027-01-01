@@ -16,6 +16,7 @@ from .api import create_app
 from .live.windows import stay_fast, use_real_pixels
 from .secrets_store import KeyringSecrets
 from .store import Store
+from .translator import refresh_labels
 
 
 class Server(uvicorn.Server):
@@ -31,6 +32,7 @@ def main() -> None:
     folder = Path(sys.argv[1])
     folder.mkdir(parents=True, exist_ok=True)
     store = Store(folder / "taarib.db")
+    refresh_labels(store)
     shell_pid = int(os.environ.pop("TAARIB_SHELL_PID", "0"))
     app = create_app(store, KeyringSecrets(), os.environ.pop("TAARIB_TOKEN"), shell_pid=shell_pid)
 

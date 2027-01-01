@@ -58,7 +58,8 @@ class Records:
 
     def update_project(self, project: dict) -> None:
         self._db.execute(
-            "UPDATE projects SET name = :name, game_id = :game_id, legacy = :legacy, wrap = :wrap "
+            "UPDATE projects SET name = :name, game_id = :game_id, legacy = :legacy, wrap = :wrap, "
+            "aes_key = :aes_key "
             "WHERE id = :id",
             project,
         )
@@ -147,6 +148,7 @@ class Records:
     # Strings
 
     def strings(self, file_id: int, only: str, query: str, limit: int, offset: int) -> dict:
+        """Failed ones first: they are why most people come here."""
         where, args = f"file_id = ? AND {_FILTERS[only]}", [file_id]
         if query:
             where += (
@@ -156,8 +158,12 @@ class Records:
             args += [_like(query)] * 3
         return {
             "total": self._one(f"SELECT COUNT(*) AS n FROM file_strings WHERE {where}", args)["n"],
+            "failed": self._one(
+                "SELECT COUNT(*) AS n FROM file_strings WHERE file_id = ? AND status = 'error'", (file_id,)
+            )["n"],
             "rows": self._all(
-                f"SELECT * FROM file_strings WHERE {where} ORDER BY position LIMIT ? OFFSET ?",
+                f"SELECT * FROM file_strings WHERE {where} "
+                "ORDER BY status <> 'error', position LIMIT ? OFFSET ?",
                 (*args, limit, offset),
             ),
         }
@@ -172,6 +178,14 @@ class Records:
             f"WHERE s.file_id IN ({marks}) AND s.status IN ('new', 'error') "
             "ORDER BY f.path, s.position",
             file_ids,
+        )
+
+    def short_answers(self, project_id: int) -> list[dict]:
+        """Short strings that an engine translated and nobody changed."""
+        return self._all(
+            "SELECT s.* FROM file_strings s JOIN project_files f ON f.id = s.file_id WHERE f.project_id = ? "
+            "AND s.status = 'translated' AND s.memory_id IS NOT NULL AND length(s.source) < 60",
+            (project_id,),
         )
 
     def translations(self, file_id: int) -> dict[str, str]:

@@ -23,12 +23,27 @@ dependencies = [
     "sentencepiece>=0.2.3",
     "uvicorn>=0.58.0",
     "windows-capture>=2.0.1",
+    "pyooz>=0.0.8",
+    "zstandard>=0.25",
+    "cryptography>=45",
+    "unitypy>=1.26.3",
+    "lz4>=4.4",
+    "pillow>=12",
 ]
 
 [tool.uv]
 package = false
 # windows-capture asks for opencv-python, which installs the same files as the headless build.
-override-dependencies = ["opencv-python ; sys_platform == 'never'"]
+# UnityPy reads fonts without its libraries for sound (FMOD is not free software) and packed pictures.
+override-dependencies = [
+    "opencv-python ; sys_platform == 'never'",
+    "fmod-toolkit ; sys_platform == 'never'",
+    "pyfmodex ; sys_platform == 'never'",
+    "astc-encoder-py ; sys_platform == 'never'",
+    "etcpak ; sys_platform == 'never'",
+    "texture2ddecoder ; sys_platform == 'never'",
+    "archspec ; sys_platform == 'never'",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

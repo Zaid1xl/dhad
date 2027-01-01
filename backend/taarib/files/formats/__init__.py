@@ -6,7 +6,7 @@
 from pathlib import PurePath
 
 from ..text import has_arabic
-from . import csv_file, json_file, lines, po_file, subtitles, xml_file
+from . import csv_file, json_file, lines, locres_file, po_file, subtitles, xml_file
 from .base import Entry, ParseError, splice, unique_keys
 
 PARSERS = {
@@ -18,6 +18,7 @@ PARSERS = {
     "unity_dump": lines.parse_unity_dump,
     "po": po_file.parse,
     "subtitles": subtitles.parse,
+    "locres": locres_file.parse,
 }
 _BY_SUFFIX = {
     ".json": "json", ".jsonc": "json", ".archive": "json",
@@ -25,6 +26,7 @@ _BY_SUFFIX = {
     ".xml": "xml", ".resx": "xml",
     ".ini": "ini", ".cfg": "ini", ".properties": "ini", ".lang": "ini",
     ".po": "po", ".pot": "po",
+    ".locres": "locres",
     ".srt": "subtitles", ".vtt": "subtitles",
     ".txt": None,  # decided by its content
 }  # fmt: skip

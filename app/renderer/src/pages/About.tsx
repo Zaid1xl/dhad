@@ -16,8 +16,11 @@ const CREDITS = [
   ["IBM Plex Sans Arabic, Cairo, Tajawal", "SIL Open Font License 1.1"],
   ["OPUS-MT (University of Helsinki)", "CC BY 4.0"],
   ["RapidOCR, PaddleOCR, OpenCV, SentencePiece", "Apache 2.0"],
-  ["Electron, React, FastAPI, CTranslate2, ONNX Runtime, fontTools, arabic-reshaper", "MIT"],
+  ["Electron, React, FastAPI, CTranslate2, ONNX Runtime, fontTools, arabic-reshaper, UnityPy, Brotli", "MIT"],
+  ["cryptography", "Apache 2.0 / BSD"],
+  ["python-zstandard, python-lz4, fsspec", "BSD"],
   ["python-bidi", "LGPL 3.0"],
+  ["pyooz, ooz (separate helper program)", "GPL 3.0"],
   ["Lucide", "ISC"],
   ["Python", "PSF License"],
 ];

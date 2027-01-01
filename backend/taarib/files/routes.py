@@ -24,6 +24,7 @@ class ProjectIn(BaseModel):
     game_id: int | None = None
     legacy: bool | None = None
     wrap: int | None = Field(None, ge=0, le=500)
+    aes_key: str | None = Field(None, max_length=200)  # empty: forget it
 
 
 class BatchIn(BaseModel):
@@ -66,6 +67,7 @@ def file_routes(files: FileService) -> APIRouter:
 
     @routes.get("/projects/{project_id}")
     async def project(project_id: int):
+        await files.settle_labels(project_id)
         return files.view(project_id)
 
     @routes.patch("/projects/{project_id}")
@@ -110,7 +112,7 @@ def file_routes(files: FileService) -> APIRouter:
 
     @routes.post("/projects/{project_id}/restore")
     async def restore(project_id: int, body: RestoreIn):
-        return files.restore(project_id, body.paths, body.force)
+        return await files.restore(project_id, body.paths, body.force)
 
     @routes.get("/projects/{project_id}/fonts")
     async def fonts(project_id: int):
@@ -118,7 +120,7 @@ def file_routes(files: FileService) -> APIRouter:
 
     @routes.post("/projects/{project_id}/fonts")
     async def replace_fonts(project_id: int, body: FontsIn):
-        return files.replace_fonts(project_id, body.paths, body.font)
+        return await files.replace_fonts(project_id, body.paths, body.font)
 
     @routes.post("/projects/{project_id}/export")
     async def export(project_id: int, body: PathIn):

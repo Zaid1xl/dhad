@@ -4,9 +4,13 @@ import contextlib
 import hashlib
 import os
 import shutil
+import time
 from pathlib import Path
 
+from . import fonts
 from .text import FileError
+
+_FONTS = ".dhad-fonts"  # a folder among the backups
 
 
 def sha(data: bytes) -> str:
@@ -53,6 +57,22 @@ class Workspace:
         except OSError as error:
             raise FileError("backup_failed", str(error))
 
+    def keep_font(self, data: bytes) -> str:
+        """Stores a copy of the user's own font, and returns its name for `font`."""
+        name = sha(data)[:16] + (".otf" if data.startswith(b"OTTO") else ".ttf")
+        try:
+            (self.backups / _FONTS).mkdir(parents=True, exist_ok=True)
+            _write(self.backups / _FONTS / name, data)
+        except OSError as error:
+            raise FileError("backup_failed", str(error))
+        return name
+
+    def font(self, choice: str, replaced: str) -> bytes:
+        """`choice` is a bundled font or what `keep_font` returned."""
+        if choice in fonts.BUNDLED:
+            return fonts.replacement(choice, replaced)
+        return fonts.replacement(str(self.backups / _FONTS / Path(choice).name), replaced)
+
     def write(self, path: str, data: bytes) -> None:
         target = self.live(path)
         try:
@@ -61,6 +81,41 @@ class Workspace:
             raise FileError("access_denied", str(error))
         except OSError as error:
             raise FileError("write_failed", str(error))
+
+    def create(self, path: str, data: bytes) -> bool:
+        """Writes a file that the game never had. True when its folder is new as well."""
+        folder = self.live(path).parent
+        new = not folder.exists()
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except PermissionError as error:
+            raise FileError("access_denied", str(error))
+        except OSError as error:
+            raise FileError("write_failed", str(error))
+        try:
+            self.write(path, data)
+        except FileError:
+            if new:
+                self._remove_folder(folder)
+            raise
+        return new
+
+    def remove(self, path: str, folder_too: bool) -> None:
+        """Takes away what `create` made. The folder stays if anything else is in it."""
+        target = self.live(path)
+        try:
+            target.unlink(missing_ok=True)
+        except PermissionError as error:
+            raise FileError("access_denied", str(error))
+        except OSError as error:
+            raise FileError("write_failed", str(error))
+        if folder_too:
+            self._remove_folder(target.parent)
+
+    @staticmethod
+    def _remove_folder(folder: Path) -> None:
+        with contextlib.suppress(OSError):  # not empty
+            folder.rmdir()
 
     def forget(self) -> None:
         shutil.rmtree(self.backups, ignore_errors=True)
@@ -85,7 +140,14 @@ def _write(path: Path, data: bytes) -> None:
             file.write(data)
             file.flush()
             os.fsync(file.fileno())
-        os.replace(draft, path)
+        for wait in (0.1, 0.2, 0.4, 0.8, None):
+            try:
+                os.replace(draft, path)
+                break
+            except PermissionError:  # often only a virus scanner that is reading the file just now
+                if wait is None:
+                    raise
+                time.sleep(wait)
     finally:
         with contextlib.suppress(OSError):
             draft.unlink(missing_ok=True)

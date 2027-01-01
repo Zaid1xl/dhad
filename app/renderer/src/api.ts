@@ -43,8 +43,9 @@ export interface OllamaModel {
   name: string;
   gigabytes: number;
   installed: boolean;
-  /** One of the suggested models, which come first and in order. */
-  ranked: boolean;
+  /** light: quick, for live translation. quality: for files. own: not one of the suggested models. */
+  tier: "light" | "quality" | "own";
+  best: boolean;
 }
 export interface OllamaState {
   local: boolean; // the address is this PC

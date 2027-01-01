@@ -146,16 +146,18 @@ def test_which_addresses_are_this_pc():
 
 def test_ranking_and_status():
     models = list_models([{"name": "zephyr:7b", "size": 4_100_000_000}, {"name": "gemma3:4b", "size": 1}])
-    assert [m["name"] for m in models] == [name for name, _ in CATALOG] + ["zephyr:7b"]
-    assert models[0]["name"] == "qwen2.5:7b"
+    assert [m["name"] for m in models] == [name for name, *_ in CATALOG] + ["zephyr:7b"]
+    assert [m["name"] for m in models if m["best"]] == ["qwen2.5:7b"]
+    tiers = {m["name"]: m["tier"] for m in models}
+    assert tiers["qwen2.5:3b"] == tiers["gemma2:2b"] == "light" and tiers["qwen2.5:14b"] == "quality"
     assert [m["name"] for m in models if m["installed"]] == ["gemma3:4b", "zephyr:7b"]
-    assert models[-1] == {"name": "zephyr:7b", "gigabytes": 4.1, "installed": True, "ranked": False}
-    assert next(m for m in models if m["name"] == "gemma3:4b")["gigabytes"] == 3.4
+    assert models[-1] == {"name": "zephyr:7b", "gigabytes": 4.1, "installed": True, "tier": "own", "best": False}
+    assert next(m for m in models if m["name"] == "gemma3:4b")["gigabytes"] == 3.3
 
 
 def test_every_ranked_model_is_described_in_both_languages():
     strings = (Path(__file__).parents[2] / "app/renderer/src/strings.ts").read_text(encoding="utf8")
-    for name, _ in CATALOG:
+    for name, *_ in CATALOG:
         key = "model_" + name.replace(".", "_").replace(":", "_").replace("-", "_")
         assert strings.count(f"  {key}: ") == 2, key
 

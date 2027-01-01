@@ -3,36 +3,44 @@
 import asyncio
 import json
 import re
-import time
 from pathlib import Path
 
-from ..protect import TagError, check, compile_patterns
+from .. import ui_terms
+from ..protect import TagError, check, compile_patterns, protect, restore
 from ..providers.base import ProviderError
 from ..store import Store
 from ..translator import Line
 from . import fonts, formats, scan, shaping
-from .estimate import _answer, estimate
+from .estimate import _answer, estimate, fresh_jobs
 from .export import write_zip
+from .pace import Pace
 from .records import Records
-from .text import FileError, decode, encode
+from .text import FileError
+from .unity import embedded, peek
+from .unity import search as unity
+from .unreal import game as unreal
 from .workspace import Workspace, sha
 
 # Failures of one line. Any other means the rest would fail too, so the batch stops.
-_LINE_ERRORS = ("tags", "foreign", "no_reply", "bad_output", "refusal", "truncated")
+_LINE_ERRORS = ("tags", "foreign", "no_reply", "bad_output", "refusal", "truncated", "gibberish")
 _SLICE = 90  # three requests at a time for AI engines
+_LOCAL_SLICE = 300  # answers arrive one by one, and the next slice waits for the last of them
 _SMALL_SLICE = 10  # engines that take one line at a time report progress more often
 
 
 class FileService:
     """`run(game, lines, force=False)` translates with the engine in use, and `engine()` names it:
-    (provider, model, effort)."""
+    (provider, model, effort). `hurry(letters)` prepares it for a batch of that size, and `relax()`
+    ends that."""
 
-    def __init__(self, store: Store, run, engine):
+    def __init__(self, store: Store, run, engine, hurry=None, relax=None):
         self._store = store
         self._run = run
         self._engine = engine
+        self._hurry, self._relax = hurry, relax
         self._records = Records(store)
         self._task: asyncio.Task | None = None
+        self._settled: set[int] = set()  # projects whose menu labels were looked at
         self._job: dict | None = None
 
     # Projects
@@ -76,17 +84,23 @@ class FileService:
         exists = space.root.is_dir()
         files = []
         for file in self._records.files(project_id):
-            state = self._state(space, project_id, file["path"], patches) if exists else "missing"
-            if state == "applied" and patches[file["path"]]["revision"] != file["revision"]:
-                state = "outdated"
+            if not exists:
+                state = "missing"
+            elif unreal.split(file["path"])[1]:
+                state = self._packed_state(space, project_id, file, patches)
+            else:
+                state = self._state(space, project_id, file["path"], patches)
+                if state == "applied" and patches[file["path"]]["revision"] != file["revision"]:
+                    state = "outdated"
             files.append({**file, "state": state})
         installed = [
-            {"path": p["path"], "kind": p["kind"], "detail": p["detail"],
+            {"path": p["path"], "kind": p["kind"], "detail": p["detail"] if p["kind"] in ("text", "font") else "",
              "state": self._state(space, project_id, p["path"], patches) if exists else "missing"}
             for p in patches.values()
         ]  # fmt: skip
         return {
-            **project,
+            **{k: v for k, v in project.items() if k != "aes_key"},
+            "has_key": bool(project["aes_key"]),
             "exists": exists,
             "files": files,
             "installed": [p for p in installed if p["state"] != "none"],
@@ -98,7 +112,11 @@ class FileService:
         patch = patches.get(path)
         try:
             now = sha(space.read(path))
-        except FileError:
+        except FileError as error:
+            if patch and not patch["original_sha"] and error.code == "file_missing":
+                # A file the game never had was deleted by hand, which is the same as restoring.
+                self._records.delete_patch(project_id, path)
+                return "none"
             return "missing"
         if not patch:
             return "none"
@@ -109,9 +127,41 @@ class FileService:
             return "none"
         return "changed"
 
+    def _packed_state(self, space: Workspace, project_id: int, file: dict, patches: dict) -> str:
+        """The same for a file inside an archive. The archive itself is never changed."""
+        archive, _ = unreal.split(file["path"])
+        if not space.live(archive).is_file():
+            return "missing"
+        patch = patches.get(target := unreal.patch_for(archive))
+        revision = _held(patch).get(file["path"])
+        if revision is None or self._state(space, project_id, target, patches) != "applied":
+            return "none"
+        return "applied" if revision == file["revision"] else "outdated"
+
+    async def settle_labels(self, project_id: int) -> None:
+        """Menu labels from before Dhad knew them get the usual Arabic, once after each start. Those that
+        someone changed by hand stay."""
+        if project_id in self._settled or (self._task and not self._task.done()):
+            return
+        self._settled.add(project_id)
+        game = self._store.game(self._project(project_id)["game_id"])
+        pattern, glossary = compile_patterns(game["tag_patterns"]), self._store.glossary(game["id"])
+        for row in self._records.short_answers(project_id):
+            text = protect(row["source"], pattern)
+            label = None if row["speaker"] else ui_terms.label(text.text, text.tokens, glossary)
+            if label is not None and restore(label, text) != row["target"]:
+                try:
+                    [result] = await self._run(game, [_line(row)])
+                except ProviderError:  # no engine is set up yet
+                    self._settled.discard(project_id)
+                    return
+                if result["text"] != row["target"] and not result["error"]:
+                    self._records.set_string(row, result["text"], "translated", result["id"])
+
     def update_project(self, project_id: int, changes: dict) -> dict:
         old = self._project(project_id)
         new = {**old, **changes}
+        new["aes_key"] = unreal.check_key(new["aes_key"])
         if not self._store.game(new["game_id"]):
             raise FileError("not_found")
         self._records.update_project(new)
@@ -128,15 +178,18 @@ class FileService:
 
     # Files
 
-    async def scan(self, project_id: int) -> list[dict]:
+    async def scan(self, project_id: int) -> dict:
         project = self._project(project_id)
         if not Path(project["folder"]).is_dir():
             raise FileError("folder_missing", project["folder"])
         known = {f["path"] for f in self._records.files(project_id)}
-        return await asyncio.to_thread(scan.scan, Path(project["folder"]), known)
+        return await asyncio.to_thread(scan.scan, Path(project["folder"]), known, project["aes_key"])
 
     def _original(self, space: Workspace, project_id: int, path: str) -> bytes:
         """The file as the game shipped it, also while a translated one is installed."""
+        archive, inner = unreal.split(path)
+        if inner:
+            return unreal.read(space.live(archive), inner, self._project(project_id)["aes_key"])
         patch = self._records.patches(project_id).get(path)
         return space.read_backup(path) if patch else space.read(path)
 
@@ -144,13 +197,16 @@ class FileService:
         project = self._project(project_id)
         space = self._workspace(project)
         for path in paths:
-            path = space.live(path).relative_to(space.root.resolve()).as_posix()
+            archive, inner = unreal.split(path)
+            path = space.live(archive).relative_to(space.root.resolve()).as_posix()
+            if inner:
+                path += unreal.SEPARATOR + inner
             await self._load(space, project_id, path)
         return self.view(project_id)
 
     async def _load(self, space, project_id: int, path: str, options: dict | None = None) -> None:
         data = self._original(space, project_id, path)
-        _, encoding, options, entries = await asyncio.to_thread(scan.read, data, path, options)
+        _, encoding, options, entries = await asyncio.to_thread(scan.read, data, unreal.split(path)[1] or path, options)
         self._records.save_file(project_id, path, options, encoding, sha(data), entries)
 
     def _file(self, file_id: int) -> tuple[dict, dict, Workspace]:
@@ -188,7 +244,8 @@ class FileService:
 
     def delete_file(self, file_id: int) -> dict:
         file, project, _ = self._file(file_id)
-        if file["path"] in self._records.patches(project["id"]):
+        patches = self._records.patches(project["id"])
+        if file["path"] in patches or any(file["path"] in _held(p) for p in patches.values()):
             raise FileError("restore_first")
         self._records.delete_file(file_id)
         return self.view(project["id"])
@@ -239,7 +296,9 @@ class FileService:
         [result] = await self._run(game, [_line(row)], force=True)
         if result["error"]:
             raise ProviderError(result["error"]["code"], result["error"]["message"])
-        if result["status"] != "skipped":
+        if result["status"] == "skipped":
+            self._records.set_string(row, "", "excluded", None)
+        else:
             self._records.set_string(row, result["text"], "translated", result["id"])
 
     # Batches
@@ -279,33 +338,47 @@ class FileService:
 
     async def _work(self, job: dict, project: dict, rows: list[dict]) -> None:
         name, model, effort = self._engine()
-        size = _SMALL_SLICE if name in ("free", "offline") else _SLICE
-        started, before = time.monotonic(), self._store.last_usage()
+        size = {"free": _SMALL_SLICE, "offline": _SMALL_SLICE, "ollama": _LOCAL_SLICE}.get(name, _SLICE)
+        before = self._store.last_usage()
         answered = 0.0
+        game = self._store.game(project["game_id"])
+        # Repeated and saved lines take no time, so only the first of each new one counts.
+        letters = {
+            job.slots[0]: len(job.line.text)
+            for job in fresh_jobs(self._store, name, model, game, [_line(r) for r in rows])
+        }
+        pace = Pace(sum(letters.values()))
         try:
+            if self._hurry:
+                await self._hurry(sum(letters.values()))
+                pace = Pace(sum(letters.values()))
             for at in range(0, len(rows), size):
                 part = rows[at : at + size]
                 game = self._store.game(project["game_id"])
-                results = await self._run(game, [_line(r) for r in part])
+
+                def keep(ready: dict[int, dict], part=part, at=at) -> None:
+                    """Saves lines the moment they are answered, so that stopping loses none."""
+                    nonlocal answered
+                    # Lines that failed only because the engine stopped answering stay "new".
+                    kept = {
+                        n: r for n, r in ready.items() if not r["error"] or r["error"]["code"] in _LINE_ERRORS
+                    }
+                    self._records.set_results([part[n] for n in kept], list(kept.values()))
+                    failed = sum(r["error"] is not None for r in kept.values())
+                    job["done"] += len(kept) - failed  # translated, so a failure never counts as done
+                    job["errors"] += failed
+                    for n, result in kept.items():
+                        if at + n in letters:
+                            pace.add(letters[at + n])
+                            if result["status"] == "translated":
+                                answered += _answer(part[n]["source"])
+                    job["seconds_left"] = pace.seconds_left()
+
+                results = await self._run(game, [_line(r) for r in part], on_result=keep)
                 fatal = next(
                     (r["error"] for r in results if r["error"] and r["error"]["code"] not in _LINE_ERRORS),
                     None,
                 )
-                # Lines that failed only because the engine stopped answering stay "new".
-                kept = [
-                    (row, r) for row, r in zip(part, results)
-                    if not r["error"] or r["error"]["code"] in _LINE_ERRORS
-                ]  # fmt: skip
-                self._records.set_results([k[0] for k in kept], [k[1] for k in kept])
-                # Repeated lines were answered once.
-                fresh = {(row["source"], row["speaker"]) for row, r in kept if r["status"] == "translated"}
-                answered += sum(_answer(source) for source, _ in fresh)
-                failed = sum(r["error"] is not None for _, r in kept)
-                job["done"] += len(kept) - failed  # translated, so a failure never counts as done
-                job["errors"] += failed
-                seen = job["done"] + job["errors"]
-                spent = time.monotonic() - started
-                job["seconds_left"] = round(spent / max(seen, 1) * (job["total"] - seen))
                 if fatal:
                     job.update(status="failed", problem=fatal)
                     break
@@ -317,6 +390,9 @@ class FileService:
             job.update(status="failed", problem={"code": error.code, "message": str(error)})
         except Exception as error:  # the interface must not wait for a batch that is gone
             job.update(status="failed", problem={"code": "unknown", "message": str(error)})
+        finally:
+            if self._relax:
+                self._relax()
         usage = self._store.usage_since(before)
         job["tokens"] = usage["input_tokens"] + usage["output_tokens"]
         job["cost_usd"] = usage["cost_usd"]
@@ -350,7 +426,14 @@ class FileService:
         ready, results = await self._translated(project, space)
         if not ready and not results:
             raise FileError("nothing_translated")
-        for path, (data, file) in ready.items():
+        loose, packed = _sorted_out(ready)
+        for target, held in packed.items():
+            try:
+                self._put_pak(space, project, target, held, {r["path"] for r in results})
+                results += [{"path": path, "error": None} for path in held]
+            except FileError as error:
+                results += [_failure(path, error) for path in held]
+        for path, (data, file) in loose.items():
             try:
                 self._put(space, project_id, path, data, "text", revision=file["revision"])
                 results.append({"path": path, "error": None})
@@ -369,7 +452,7 @@ class FileService:
             original_sha = sha(original)
         else:
             original_sha = patches[path]["original_sha"]
-            if sha(space.read_backup(path)) != original_sha:
+            if original_sha and sha(space.read_backup(path)) != original_sha:
                 raise FileError("backup_missing", path)
         patch = {
             "project_id": project_id, "path": path, "kind": kind, "detail": detail,
@@ -387,10 +470,54 @@ class FileService:
                 self._records.save_patch(patches[path])
             raise
 
-    def restore(self, project_id: int, paths: list[str] | None, force: bool) -> list[dict]:
+    def _put_pak(self, space: Workspace, project: dict, target: str, held: dict, failed: set[str]) -> None:
+        """Adds an archive of Dhad's own beside the game's, which stay as they are."""
+        project_id = project["id"]
+        if self._state(space, project_id, target, self._records.patches(project_id)) == "changed":
+            raise FileError("pak_changed", target)
+        patch = self._records.patches(project_id).get(target)  # gone if the file is
+        revisions = {path: file["revision"] for path, (_, file) in held.items()}
+        contents = {unreal.split(path)[1]: data for path, (data, _) in held.items()}
+        for path in failed & _held(patch).keys():  # keep what is installed of it
+            inner = unreal.split(path)[1]
+            contents[inner] = unreal.read(space.live(target), inner, "")
+            revisions[path] = _held(patch)[path]
+        archive = space.live(unreal.split(next(iter(held)))[0])
+        data = unreal.pack(archive, project["aes_key"], contents)
+        folder = json.loads(patch["detail"])["folder"] if patch else not space.live(target).parent.exists()
+        detail = json.dumps({"files": revisions, "folder": folder})
+        if patch or space.live(target).exists():  # such as a friend's copy, which is backed up
+            self._put(space, project_id, target, data, "pak", detail)
+            return
+        self._records.save_patch(
+            {"project_id": project_id, "path": target, "kind": "pak", "detail": detail,
+             "original_sha": "", "applied_sha": sha(data), "revision": 0}
+        )  # fmt: skip
+        try:
+            space.create(target, data)
+        except FileError:
+            self._records.delete_patch(project_id, target)
+            raise
+
+    async def restore(self, project_id: int, paths: list[str] | None, force: bool) -> list[dict]:
         """`force` also overwrites files that something else changed since."""
         space, patches = self._workspace(self._project(project_id)), self._records.patches(project_id)
         results = []
+        if paths is not None:  # single fonts inside a file of Unity
+            paths = list(paths)
+            for file, keys in _by_file([p for p in paths if unity.split(p)[1]]).items():
+                inside = await asyncio.to_thread(unity.look, space.live(file))
+                keys += [key for font in inside if font.key in keys for key in font.linked]
+                keys += [key for font in inside if font.key in keys for key in font.linked]  # others of that font
+                left = {k: v for k, v in _fonts_in(patches.get(file)).items() if k not in keys}
+                if not left:
+                    paths.append(file)
+                    continue
+                try:
+                    await self._put_unity(space, project_id, file, left)
+                    results += [{"path": p, "error": None} for p in paths if unity.split(p)[0] == file]
+                except FileError as error:
+                    results.append(_failure(file, error))
         for path, patch in patches.items():
             if paths is not None and path not in paths:
                 continue
@@ -398,6 +525,11 @@ class FileService:
                 state = self._state(space, project_id, path, patches)
                 if state == "changed" and not force:
                     raise FileError("changed", path)
+                if not patch["original_sha"]:
+                    space.remove(path, json.loads(patch["detail"])["folder"])
+                    self._records.delete_patch(project_id, path)
+                    results.append({"path": path, "error": None})
+                    continue
                 original = space.read_backup(path)
                 if sha(original) != patch["original_sha"]:
                     raise FileError("backup_missing", path)
@@ -418,20 +550,33 @@ class FileService:
         space, patches = self._workspace(project), self._records.patches(project_id)
         found = []
         for path in await asyncio.to_thread(fonts.find, space.root):
-            row = {"path": path, "family": "", "arabic": False, "shapes": False, "error": None}
+            row = {"path": path, "name": "", "kind": "file", "family": "", "arabic": False, "shapes": False,
+                   "linked": [], "error": None}  # fmt: skip
             row["state"] = self._state(space, project_id, path, patches)
-            row["detail"] = patches[path]["detail"] if row["state"] == "applied" else ""
             try:
                 row |= await asyncio.to_thread(lambda p=path: fonts.describe(space.read(p)))
             except FileError as error:
                 row["error"] = {"code": error.code, "message": str(error)}
+            row["suggested"] = not row["arabic"] and not row["error"]
             found.append(row)
+        for file, inside in (await asyncio.to_thread(unity.find, space.root)).items():
+            state = self._state(space, project_id, file, patches) if file in patches else "none"
+            replaced = _fonts_in(patches.get(file))
+            for font in sorted(inside, key=lambda f: (not (f.suggested or f.key in replaced), f.name.lower())):
+                found.append({
+                    "path": f"{file}{unity.SEPARATOR}{font.key}", "name": font.name, "kind": font.kind,
+                    "family": font.family, "arabic": font.arabic, "shapes": font.shapes,
+                    "linked": [f"{file}{unity.SEPARATOR}{key}" for key in font.linked],
+                    "suggested": font.suggested and not font.problem,
+                    "error": {"code": font.problem, "message": ""} if font.problem else None,
+                    "state": state if state != "applied" or font.key in replaced else "none",
+                })  # fmt: skip
         return found
 
-    def replace_fonts(self, project_id: int, paths: list[str], choice: str) -> list[dict]:
+    async def replace_fonts(self, project_id: int, paths: list[str], choice: str) -> list[dict]:
         space, results = self._workspace(self._project(project_id)), []
         detail = choice if choice in fonts.BUNDLED else Path(choice).name
-        for path in paths:
+        for path in [p for p in paths if not unity.split(p)[1]]:
             try:
                 if not path.lower().endswith(fonts.SUFFIXES):
                     raise FileError("bad_font", path)
@@ -440,7 +585,40 @@ class FileService:
                 results.append({"path": path, "error": None})
             except FileError as error:
                 results.append(_failure(path, error))
+        for file, keys in _by_file(paths).items():
+            try:
+                if choice not in fonts.BUNDLED:  # kept, for when other fonts of this file change later
+                    choice = space.keep_font(fonts.replacement(choice, ""))
+                old = _fonts_in(self._records.patches(project_id).get(file))
+                await self._put_unity(space, project_id, file, {**old, **dict.fromkeys(keys, choice)})
+                results += [{"path": f"{file}{unity.SEPARATOR}{key}", "error": None} for key in keys]
+            except FileError as error:
+                results.append(_failure(file, error))
         return results
+
+    async def _put_unity(self, space: Workspace, project_id: int, file: str, chosen: dict[str, str]) -> None:
+        """Writes a file of Unity with the fonts `chosen` names, always starting from the original."""
+        patches = self._records.patches(project_id)
+        state = self._state(space, project_id, file, patches) if file in patches else "none"
+        if state == "changed":
+            raise FileError("font_changed", file)
+        original = space.read(file) if state == "none" else space.read_backup(file)
+        if state != "none" and sha(original) != patches[file]["original_sha"]:
+            raise FileError("backup_missing", file)
+        path = space.live(file)
+
+        def build() -> bytes:
+            inside = {font.key: font for font in embedded.read(original, peek.version(path))}
+            for _ in range(2):  # fonts that only work when changed together
+                for key, choice in list(chosen.items()):
+                    for other in inside[key].linked if key in inside else ():
+                        chosen.setdefault(other, choice)
+            names = {key: inside[key].name if key in inside else "" for key in chosen}
+            new = {key: space.font(choice, names[key]) for key, choice in chosen.items()}
+            return embedded.patch(path, original, new)
+
+        data = await asyncio.to_thread(build)
+        self._put(space, project_id, file, data, "unity", json.dumps(chosen))
 
     # Sharing
 
@@ -458,17 +636,58 @@ class FileService:
             for p in self.view(project_id)["installed"]
             if p["kind"] == "font" and p["state"] == "applied"
         }
+        for file, patch in self._records.patches(project_id).items():
+            if patch["kind"] == "unity" and self._state(space, project_id, file, {file: patch}) == "applied":
+                replaced[file] = (" ".join(set(_fonts_in(patch).values())), space.read(file))
         if not ready and not replaced:
             raise FileError("nothing_translated")
         files = self._records.files(project_id)
         done, total = sum(f["done"] for f in files), sum(f["strings"] for f in files)
-        texts = {path: data for path, (data, _) in ready.items()}
-        await asyncio.to_thread(write_zip, goal, project["name"], texts, replaced, done, total)
-        return {"path": str(goal), "files": len(texts), "fonts": len(replaced)}
+        loose, packed = _sorted_out(ready)
+        texts = {path: data for path, (data, _) in loose.items()}
+        added = {}
+        for path, held in packed.items():
+            archive = space.live(unreal.split(next(iter(held)))[0])
+            contents = {unreal.split(p)[1]: data for p, (data, _) in held.items()}
+            added[path] = await asyncio.to_thread(unreal.pack, archive, project["aes_key"], contents)
+        await asyncio.to_thread(write_zip, goal, project["name"], texts, replaced, done, total, added)
+        return {"path": str(goal), "files": len(ready), "fonts": len(replaced)}
 
 
 def _line(row: dict) -> Line:
-    return Line(row["source"], row["speaker"], row["context"])
+    return Line(row["source"], row["speaker"], row["context"], row["key"])
+
+
+def _held(patch: dict | None) -> dict[str, int]:
+    """What an added archive holds: {path: revision of its translation}"""
+    return json.loads(patch["detail"])["files"] if patch and patch["kind"] == "pak" else {}
+
+
+def _fonts_in(patch: dict | None) -> dict[str, str]:
+    """The replaced fonts inside a file of Unity: {key: bundled id, or the name of a kept font}"""
+    return json.loads(patch["detail"]) if patch and patch["kind"] == "unity" else {}
+
+
+def _by_file(paths: list[str]) -> dict[str, list[str]]:
+    """{file: keys} of the fonts that lie inside other files."""
+    found = {}
+    for path in paths:
+        file, key = unity.split(path)
+        if key:
+            found.setdefault(file, []).append(key)
+    return found
+
+
+def _sorted_out(ready: dict) -> tuple[dict, dict[str, dict]]:
+    """Ordinary files, and those for each archive to add."""
+    loose, packed = {}, {}
+    for path, item in ready.items():
+        archive, inner = unreal.split(path)
+        if inner:
+            packed.setdefault(unreal.patch_for(archive), {})[path] = item
+        else:
+            loose[path] = item
+    return loose, packed
 
 
 def _failure(path: str, error: FileError) -> dict:
@@ -476,10 +695,10 @@ def _failure(path: str, error: FileError) -> dict:
 
 
 def _render(original: bytes, file: dict, arabic: dict[str, str], project: dict, pattern) -> bytes:
-    text, encoding = decode(original)
+    text, encoding = scan.open_text(original, unreal.split(file["path"])[1] or file["path"])
     if project["legacy"]:
         arabic = {k: shaping.legacy(v, pattern, project["wrap"]) for k, v in arabic.items()}
     try:
-        return encode(formats.render(text, file["options"], arabic), encoding)
+        return scan.close_text(formats.render(text, file["options"], arabic), encoding)
     except formats.ParseError as error:
         raise FileError("parse", str(error))

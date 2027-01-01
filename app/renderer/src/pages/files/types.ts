@@ -21,7 +21,8 @@ export interface GameFile {
 }
 export interface Installed {
   path: string;
-  kind: "text" | "font";
+  // pak: added beside the archives of an Unreal game. unity: a file of a Unity game with new fonts in it
+  kind: "text" | "font" | "pak" | "unity";
   state: PatchState;
 }
 export interface Project {
@@ -32,6 +33,7 @@ export interface Project {
   legacy: number;
   wrap: number;
   exists: boolean;
+  has_key: boolean; // for encrypted Unreal archives
   files: GameFile[];
   installed: Installed[];
   backups: string;
@@ -41,6 +43,16 @@ export interface Found {
   strings: number;
   suggested: boolean;
   other_language: boolean;
+}
+/** Why text may be out of reach. See `scan` in scan.py. */
+export interface Notice {
+  code: "encrypted" | "key" | "compressed" | "packed" | "signed";
+  engine?: "unity" | "unreal";
+  files: string[];
+}
+export interface Scan {
+  files: Found[];
+  notices: Notice[];
 }
 export interface Estimate {
   engine: string;
@@ -80,7 +92,12 @@ export interface GameString {
   tags: string[];
 }
 export interface FontFile {
-  path: string;
+  path: string; // for a font inside a Unity file: "file|key"
+  name: string;
+  /** file: a font file, or a Unity file that is too large to look into. The others are inside Unity files. */
+  kind: "file" | "font" | "tmp_dynamic" | "tmp_static";
+  linked: string[]; // fonts that can only be replaced together with this one
+  suggested: boolean;
   family: string;
   arabic: boolean;
   shapes: boolean;

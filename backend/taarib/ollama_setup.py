@@ -13,16 +13,21 @@ from urllib.parse import urlsplit
 import httpx
 
 from .providers.base import ProviderError
+from .providers.ollama import OllamaProvider
 
-# Best first, for translating games into Arabic. The interface describes each one (strings.ts).
+# Best first in each tier, for translating games into Arabic. The interface describes each one
+# (strings.ts). Light models leave a graphics card room for the game, for live translation.
 CATALOG = (
-    ("qwen2.5:7b", 4.7),
-    ("aya-expanse:8b", 5.1),
-    ("qwen3:8b", 5.2),
-    ("gemma3:4b", 3.4),
-    ("gemma3:12b", 8.2),
-    ("qwen2.5:14b", 9.0),
-)  # fmt: skip
+    ("qwen2.5:3b", 1.9, "light"),
+    ("gemma2:2b", 1.6, "light"),
+    ("gemma3:4b", 3.3, "light"),
+    ("qwen2.5:7b", 4.7, "quality"),
+    ("aya-expanse:8b", 5.1, "quality"),
+    ("qwen3:8b", 5.2, "quality"),
+    ("gemma3:12b", 8.1, "quality"),
+    ("qwen2.5:14b", 9.0, "quality"),
+)
+BEST = "qwen2.5:7b"
 _INSTALLER = Path(__file__).with_name("install_ollama.cmd")
 _START_SECONDS = 30
 _QUICK = httpx.Timeout(4.0, connect=1.5)
@@ -56,12 +61,12 @@ def list_models(tags: list[dict]) -> list[dict]:
     """The ranked models, then whatever else the user has. `tags` is Ollama's own list."""
     have = {tag["name"]: tag.get("size", 0) for tag in tags}
     ranked = [
-        {"name": name, "gigabytes": size, "installed": name in have, "ranked": True}
-        for name, size in CATALOG
+        {"name": name, "gigabytes": size, "installed": name in have, "tier": tier, "best": name == BEST}
+        for name, size, tier in CATALOG
     ]
-    known = {name for name, _ in CATALOG}
+    known = {name for name, *_ in CATALOG}
     others = [
-        {"name": name, "gigabytes": round(size / 1e9, 1), "installed": True, "ranked": False}
+        {"name": name, "gigabytes": round(size / 1e9, 1), "installed": True, "tier": "own", "best": False}
         for name, size in sorted(have.items())
         if name not in known
     ]
@@ -134,7 +139,12 @@ class OllamaSetup:
         if not self._server or self._server.poll() is not None:
             self._server = subprocess.Popen(
                 [str(program), "serve"],
-                env={**os.environ, "OLLAMA_HOST": urlsplit(url).netloc},
+                env={
+                    # By default it answers one request after the other, at half the speed or less.
+                    "OLLAMA_NUM_PARALLEL": str(OllamaProvider.parallel),
+                    **os.environ,
+                    "OLLAMA_HOST": urlsplit(url).netloc,
+                },
                 creationflags=subprocess.CREATE_NO_WINDOW,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,

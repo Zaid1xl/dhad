@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { api, type Game, GENERAL_GAME, isReady, type Settings } from "../../api";
 import { toProblem, useText } from "../../strings";
-import { Advanced, ConfirmButton, Field, GameSelect, Problem, type ProblemInfo } from "../../ui";
+import { Advanced, ConfirmButton, Field, FilePath, GameSelect, Problem, type ProblemInfo } from "../../ui";
 import { Editor } from "./Editor";
 import { isCurrent, outcomeOf, startLabel } from "./outcome";
-import type { Estimate, Found, Job, TabProps } from "./types";
+import { allChosen, failedFirst, toggleAll } from "./review";
+import type { Estimate, Found, Job, Notice, Scan, TabProps } from "./types";
 
 type Props = TabProps & {
   settings: Settings;
@@ -12,6 +13,7 @@ type Props = TabProps & {
   games: Game[];
   job: Job | null;
   onStarted: (job: Job) => void;
+  openLive: () => void;
 };
 
 export function TextTab(props: Props) {
@@ -27,7 +29,7 @@ export function TextTab(props: Props) {
     return <Editor key={file.id} {...{ file, act }} version={job ? job.done + job.errors : 0} onClose={() => setOpen(null)} />;
   }
   if (adding || project.files.length === 0) {
-    return <AddFiles {...{ project, act, busy }} onDone={() => setAdding(false)} />;
+    return <AddFiles {...{ project, act, busy }} openLive={props.openLive} onDone={() => setAdding(false)} />;
   }
   return (
     <>
@@ -35,10 +37,10 @@ export function TextTab(props: Props) {
 
       <h2>{t("files_list")}</h2>
       <ul className="list">
-        {project.files.map((f) => (
-          <li key={f.id}>
+        {failedFirst(project.files).map((f) => (
+          <li key={f.id} className={f.errors > 0 ? "failed" : undefined}>
             <div>
-              <strong dir="ltr">{f.path}</strong>
+              <strong><FilePath path={f.path} /></strong>
               <progress value={f.done} max={Math.max(f.strings, 1)} aria-label={f.path} />
               <small>
                 {t("files_done", { done: n(f.done), total: n(f.strings) })}
@@ -91,42 +93,51 @@ export function TextTab(props: Props) {
   );
 }
 
-function AddFiles({ project, act, busy, onDone }: TabProps & { onDone: () => void }) {
+function AddFiles({ project, act, busy, openLive, onDone }: TabProps & { openLive: () => void; onDone: () => void }) {
   const { t, n } = useText();
-  const [found, setFound] = useState<Found[] | null>(null);
+  const [scan, setScan] = useState<Scan | null>(null);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [tries, setTries] = useState(0);
   const [problem, setProblem] = useState<ProblemInfo | null>(null);
   const path = `/files/projects/${project.id}`;
 
   useEffect(() => {
     let left = false;
-    api<Found[]>("GET", `${path}/scan`).then(
-      (files) => {
+    setScan(null);
+    setProblem(null);
+    api<Scan>("GET", `${path}/scan`).then(
+      (result) => {
         if (left) return;
-        setFound(files);
-        setChosen(new Set(files.filter((f) => f.suggested).map((f) => f.path)));
+        setScan(result);
+        setChosen(new Set(result.files.filter((f) => f.suggested).map((f) => f.path)));
       },
       (error) => left || setProblem(toProblem(error)),
     );
     return () => {
       left = true;
     };
-  }, [path]);
+  }, [path, project.has_key, tries]);
 
   function toggle(file: string) {
     const next = new Set(chosen);
     if (!next.delete(file)) next.add(file);
     setChosen(next);
   }
+  const found = scan?.files ?? null;
   const likely = found?.filter((f) => f.suggested) ?? [];
   const others = found?.filter((f) => !f.suggested) ?? [];
+  const all = (files: Found[]) => (
+    <button type="button" className="quiet" onClick={() => setChosen(toggleAll(chosen, files))}>
+      {t(allChosen(chosen, files) ? "select_none" : "select_all")}
+    </button>
+  );
   const list = (files: Found[]) => (
     <ul className="list ticks">
       {files.map((f) => (
         <li key={f.path}>
           <label className="check">
             <input type="checkbox" checked={chosen.has(f.path)} onChange={() => toggle(f.path)} />
-            <span dir="ltr">{f.path}</span>
+            <span><FilePath path={f.path} /></span>
           </label>
           <small>
             {t("files_strings", { count: n(f.strings) })}
@@ -141,7 +152,19 @@ function AddFiles({ project, act, busy, onDone }: TabProps & { onDone: () => voi
     <>
       <Problem value={problem} />
       {!found && !problem && <p className="empty" role="status">{t("files_scanning")}</p>}
-      {found?.length === 0 && (
+      {scan?.notices.map((notice) => (
+        <ScanNotice
+          key={notice.code}
+          {...{ notice, busy, openLive }}
+          onKey={(aes_key) =>
+            void act(async () => {
+              await api("PATCH", path, { aes_key });
+              setTries(tries + 1); // a second key is a change as well
+            })
+          }
+        />
+      ))}
+      {found?.length === 0 && scan?.notices.length === 0 && (
         <div className="empty">
           <p>{t("files_none")}</p>
           <p>{t("files_none_hint")}</p>
@@ -149,11 +172,19 @@ function AddFiles({ project, act, busy, onDone }: TabProps & { onDone: () => voi
       )}
       {likely.length > 0 && (
         <>
-          <p className="lead">{t("files_found")}</p>
+          <div className="list-head">
+            <p className="lead">{t("files_found")}</p>
+            {all(likely)}
+          </div>
           {list(likely)}
         </>
       )}
-      {others.length > 0 && <Advanced label={t("files_unlikely", { count: n(others.length) })}>{list(others)}</Advanced>}
+      {others.length > 0 && (
+        <Advanced label={t("files_unlikely", { count: n(others.length) })}>
+          <div className="list-head">{all(others)}</div>
+          {list(others)}
+        </Advanced>
+      )}
       <div className="actions after">
         {found && found.length > 0 && (
           <button
@@ -173,6 +204,59 @@ function AddFiles({ project, act, busy, onDone }: TabProps & { onDone: () => voi
         {project.files.length > 0 && <button type="button" onClick={onDone}>{t("cancel")}</button>}
       </div>
     </>
+  );
+}
+
+/** Says why a game's text is out of reach, and what to do instead. */
+function ScanNotice(props: { notice: Notice; busy: boolean; openLive: () => void; onKey: (key: string) => void }) {
+  const { t } = useText();
+  const { notice } = props;
+  const [key, setKey] = useState("");
+  const locked = notice.code === "encrypted" || notice.code === "key";
+  return (
+    <section className={`notice stacked ${notice.code}`} role="status">
+      <strong>{t(`scan_${notice.code}`)}</strong>
+      <p>{t(`scan_${notice.code}_hint`)}</p>
+      {notice.files.length > 0 && (
+        <small>
+          {notice.files.slice(0, 4).map((file) => <span key={file}><FilePath path={file} /></span>)}
+          {notice.files.length > 4 && "…"}
+        </small>
+      )}
+      {locked && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            props.onKey(key);
+          }}
+        >
+          <Field label={t("aes_key")} hint={t("aes_key_hint")}>
+            {(id) => (
+              <input
+                id={id}
+                dir="ltr"
+                spellCheck={false}
+                autoComplete="off"
+                maxLength={200}
+                placeholder="0x…"
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+              />
+            )}
+          </Field>
+          <div className="actions">
+            <button className="primary" disabled={props.busy || !key.trim()}>{t("aes_key_use")}</button>
+          </div>
+        </form>
+      )}
+      {(notice.code === "packed" || notice.code === "compressed" || locked) && (
+        <div className="actions">
+          <button type="button" className={notice.code === "packed" ? "primary" : "quiet"} onClick={props.openLive}>
+            {t("open_live")}
+          </button>
+        </div>
+      )}
+    </section>
   );
 }
 

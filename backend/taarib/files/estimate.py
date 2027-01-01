@@ -5,7 +5,8 @@ import math
 from .. import prompts
 from ..providers.claude import PRICES
 from ..store import Store
-from ..translator import Line, chunks_of, plan, request_for
+from ..providers.ollama import OllamaProvider
+from ..translator import Job, Line, chunks_of, plan, request_for, small_groups
 
 # Current AI models think before they answer, and that is billed as output. How much depends on the
 # text, so the estimate is a range until a finished batch shows the real ratio.
@@ -24,13 +25,24 @@ def _answer(text: str) -> float:
     return len(text) * 0.9 / 1.8 + 12  # and the JSON around it
 
 
+def fresh_jobs(store: Store, engine: str, model: str, game: dict, lines: list[Line]) -> list[Job]:
+    """What the engine really has to answer: each distinct line that is not saved yet."""
+    planned = plan(store, engine, model, game, game["style"], lines)
+    distinct = [job for n, job in enumerate(planned) if job and job.slots[0] == n]
+    return [job for job in distinct if _asks(store, job)]
+
+
+def _asks(store: Store, job: Job) -> bool:
+    return job.label is None and not store.find(job.key, job.line_key, count=False)
+
+
 def estimate(
     store: Store, engine: str, model: str, effort: str, game: dict, lines: list[Line]
 ) -> dict:
     settings = store.settings()
     planned = plan(store, engine, model, game, game["style"], lines)
     distinct = [job for n, job in enumerate(planned) if job and job.slots[0] == n]
-    fresh = [job for job in distinct if not store.find(job.key, job.line_key, count=False)]
+    fresh = [job for job in distinct if _asks(store, job)]
     saved = sum(len(job.slots) for job in distinct) - sum(len(job.slots) for job in fresh)
     result = {
         "engine": engine,
@@ -54,9 +66,10 @@ def estimate(
     chunks = chunks_of(fresh)
     local = engine == "ollama"
     brief = tokens(prompts.system_prompt(game["style"], game["name"], game["notes"], local))
-    if local:  # one request for each text, with the examples
+    if local:  # a request for each group, with the examples
         brief += sum(tokens(english + arabic) for english, arabic in prompts.LOCAL_EXAMPLES)
-        sent = sum(brief + tokens(job.protected.text) for job in fresh)
+        sent = brief * len(small_groups(fresh, OllamaProvider.together))
+        sent += sum(tokens(job.protected.text) for job in fresh)
     else:
         sent = sum(brief + tokens(request_for(chunk)) for chunk in chunks)
     answer = sum(_answer(job.line.text) for job in fresh)

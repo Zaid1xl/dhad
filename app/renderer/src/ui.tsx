@@ -1,7 +1,8 @@
 import { Cpu } from "lucide-react";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useId, useState } from "react";
 import { GENERAL_GAME, type Game, isReady, type Settings } from "./api";
 import type { ProblemInfo } from "../../shared";
+import { pathParts } from "./pages/files/review";
 import { useText } from "./strings";
 
 export type { ProblemInfo };
@@ -120,6 +121,18 @@ export function ConfirmButton(props: { label: string; onConfirm: () => void; dis
     >
       {armed ? t("confirm") : props.label}
     </button>
+  );
+}
+
+/** A file's path, which wraps between folders. */
+export function FilePath({ path }: { path: string }) {
+  const { t } = useText();
+  const { parts, archive } = pathParts(path);
+  return (
+    <>
+      <span dir="ltr" className="path">{parts.map((part, i) => <Fragment key={i}>{part}<wbr /></Fragment>)}</span>
+      {archive && <small className="archive">{t("in_archive")} <bdi dir="ltr">{archive}</bdi></small>}
+    </>
   );
 }
 

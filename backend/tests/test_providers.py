@@ -12,6 +12,7 @@ from taarib import prompts
 from taarib.providers.base import ProviderError
 from taarib.providers.claude import ClaudeProvider
 from taarib.providers.gemini import GeminiProvider
+from taarib.providers import ollama as ollama_module
 from taarib.providers.ollama import OllamaProvider
 from taarib.providers.openai import OpenAIProvider
 
@@ -152,6 +153,132 @@ def test_ollama_gets_one_text_at_a_time_and_simple_markers(monkeypatch):
     assert usage["input_tokens"] == 14 and usage["output_tokens"] == 6
 
 
+def test_ollama_translates_short_plain_lines_together(monkeypatch):
+    lines = [{"text": "Quit"}, {"text": "New game"}, {"text": "Stay close"}]
+    answer = "1| خروج\n2| لعبة جديدة\n3| ابق قريبًا"
+    texts, sent, _ = ollama(monkeypatch, lambda *_: answer, lines)
+    assert texts == ["خروج", "لعبة جديدة", "ابق قريبًا"]
+    assert [b["messages"][-1]["content"] for b in sent] == ["1| Quit\n2| New game\n3| Stay close"]
+
+
+def test_ollama_hears_what_kind_of_label_a_text_is(monkeypatch):
+    lines = [{"text": "Sprint", "hint": "a setting in the options menu"}, {"text": "Look up", "hint": "a setting in the options menu"}]
+    texts, [body], _ = ollama(monkeypatch, lambda *_: "1| الركض\n2| النظر لأعلى", lines)
+    assert texts == ["الركض", "النظر لأعلى"]
+    assert body["messages"][-1]["content"] == "1| Sprint\n2| Look up"  # the hint stands before it
+    assert "a setting in the options menu" in json.dumps(body["messages"][-3:-1])
+    _, sent, _ = ollama(monkeypatch, lambda *_: "الركض", [lines[0], {"text": "Look up"}])
+    assert len(sent) == 2  # one note cannot be about both
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "1| خروج\n2| لعبة جديدة",  # one is missing
+        "1| خروج\n3| لعبة\n2| ابق",  # out of order
+        "1| خروج\n2| لعبة\n3| ابق\n4| هنا",
+        "خروج\nلعبة جديدة\nابق قريبًا",
+        "1| خروج لعبة\n\n2|\n3| ابق",
+        {"message": {"content": "1| خروج"}, "done_reason": "length"},
+    ],
+)
+def test_ollama_falls_back_to_single_lines_when_a_list_comes_back_wrong(monkeypatch, answer):
+    lines = [{"text": "Quit"}, {"text": "New game"}, {"text": "Stay close"}]
+    single = {"Quit": "خروج", "New game": "لعبة جديدة", "Stay close": "ابق قريبًا"}
+    texts, sent, _ = ollama(monkeypatch, lambda text, _: single.get(text, answer), lines)
+    assert texts == list(single.values()) and len(sent) == 4
+
+
+def test_ollama_reads_the_same_beginning_in_every_request(monkeypatch):
+    """Ollama keeps what it read last, so nothing about one line may stand before the others."""
+    lines = [
+        {"text": "Open the vault", "speaker": "Kael"},
+        {"text": "Hold ⟦0⟧ to run", "fix": "Keep ⟦0⟧."},
+        {"text": "A long description of a door. " * 3},
+        {"text": "Quit", "context": "Main menu"},
+    ]
+    _, sent, _ = ollama(monkeypatch, lambda *_: "افتح", lines, glossary=[{"term": "Vault", "arabic": "القبو"}])
+    size = 1 + 2 * len(prompts.LOCAL_EXAMPLES)
+    starts = {json.dumps(body["messages"][:size]) for body in sent}
+    assert len(starts) == 1 and len(sent) >= 4
+    assert len({body["options"]["num_ctx"] for body in sent}) == 1
+
+
+LONG = 'The captain said: "We are not alone", and closed the door/hatch to the PDA room. Check your O2.'
+ARABIC = 'قال القبطان: «لسنا وحدنا»، ثم أغلق الباب/الفتحة المؤدية إلى غرفة PDA. افحص O2 لديك.'
+
+
+def test_ollama_quotes_and_breaks_never_break_the_answer(monkeypatch):
+    def answer(text, body):
+        assert '"' not in text, "the model would copy it and end the JSON"
+        return json.dumps({"arabic": ARABIC}, ensure_ascii=False)
+
+    line = {"text": LONG + "⟦0⟧" + LONG, "markers": {"⟦0⟧": "\n"}}
+    texts, sent, _ = ollama(monkeypatch, answer, [line])
+    whole = ARABIC.replace("«", '"').replace("»", '"')
+    assert texts == [f"{whole}⟦0⟧{whole}"] and len(sent) == 2
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        '{"arabic": "قال: "لسنا وحدنا" ثم أغلق الباب"}',
+        '{"arabic": "قال: \\"لسنا وحدنا\\" ثم\nأغلق الباب"}',
+        '{"arabic" : "قال: "لسنا وحدنا" ثم أغلق الباب',
+        '{\n  "arabic": "قال: "لسنا وحدنا" ثم أغلق الباب"\n}',
+    ],
+)
+def test_damaged_json_is_repaired(broken):
+    """This was: Expecting ',' delimiter"""
+    assert " ".join(ollama_module._from_json(broken).split()) == 'قال: "لسنا وحدنا" ثم أغلق الباب'
+    assert ollama_module._from_json("nothing of use") == ""
+
+
+def test_ollama_takes_a_free_answer_when_the_pattern_traps_it(monkeypatch):
+    def answer(_, body):
+        return json.dumps({"arabic": "نص نص نص نص نص نص نص نص"}) if "format" in body else "قال القبطان شيئا"
+
+    texts, sent, _ = ollama(monkeypatch, answer, [{"text": LONG}])
+    assert texts == ["قال القبطان شيئا"] and ["format" in b for b in sent] == [True, False]
+    # And the last attempt does not use the pattern at all.
+    _, sent, _ = ollama(monkeypatch, answer, [{"text": LONG, "fix": "x", "last": True}])
+    assert sent and not any("format" in b for b in sent)
+
+
+def test_pattern_allows_names_and_signs_but_no_diacritics():
+    pattern = ollama_module._held_to("Your PDA/GPU & O2 [RAM] = 50€ ⟦0⟧")["properties"]["arabic"]["pattern"]
+    for good in ("جهاز PDA/GPU و O2 [RAM] = 50€ {0}", "«جهاز» {0}"):
+        assert re.search(pattern, good), good
+    for bad in ("جِهَازٌ {0}", "جهاز", "جهاز сis {0}", 'جهاز "PDA" {0}', "جهاز door {0}"):
+        assert not re.search(pattern, bad), bad
+
+
+def test_long_texts_are_retried_in_parts(monkeypatch):
+    text = "The storm is close. Stay inside the base. " * 6
+    _, sent, _ = ollama(monkeypatch, lambda *_: '{"arabic": "العاصفة قريبة جدا منا الآن فابق في داخل القاعدة ولا تخرج منها أبدا حتى تهدأ"}', [{"text": text, "fix": "x"}])
+    assert len(sent) == 2 and all(b["messages"][-1]["content"].endswith(".") for b in sent)
+    assert ollama_module._sentences("Mr. bones. " * 3) == [("Mr. bones. " * 3).strip()]
+
+
+def test_ollama_stopping_a_runaway_answer_is_no_reason_to_give_up(monkeypatch):
+    def answer(_, body):
+        raise ProviderError("provider", '{"error":"prediction aborted, token repeat limit reached"}')
+
+    with pytest.raises(ProviderError) as caught:
+        ollama(monkeypatch, answer, [{"text": "Quit"}])
+    assert caught.value.code == "truncated"
+
+
+def test_space_after_a_tag_is_kept(monkeypatch):
+    texts, _, _ = ollama(monkeypatch, lambda *_: "{0}آنا{1}انضمت", [{"text": "⟦0⟧Ann⟦1⟧ joined"}])
+    assert texts == ["⟦0⟧آنا⟦1⟧ انضمت"]
+
+
+def test_very_long_texts_get_more_room():
+    assert ollama_module._window([{"content": "x" * 2000}], "y" * 300) == ollama_module._CONTEXT_TOKENS
+    assert ollama_module._window([{"content": "x" * 2000}], "y" * 9000) > ollama_module._CONTEXT_TOKENS
+
+
 def test_ollama_never_sees_line_breaks(monkeypatch):
     lines = [
         {"text": "Stay here.⟦0⟧Hide now.", "markers": {"⟦0⟧": "\\n"}},
@@ -178,7 +305,13 @@ def test_ollama_retry_is_held_to_arabic_and_the_markers(monkeypatch):
     line = {"text": "Press ⟦0⟧ to open the ⟦1⟧door⟦2⟧", "fix": "Keep ⟦0⟧, ⟦1⟧, ⟦2⟧."}
     texts, [body], _ = ollama(monkeypatch, answer, [line])
     assert texts == ["اضغط ⟦0⟧ لفتح ⟦1⟧الباب⟦2⟧"]
-    assert "Keep {0}, {1}, {2}." in body["messages"][0]["content"]
+    assert "Keep {0}, {1}, {2}." in _notes(body)
+
+
+def _notes(body):
+    """What is said about this line only. It stands right before the line."""
+    size = 1 + 2 * len(prompts.LOCAL_EXAMPLES)
+    return "\n".join(m["content"] for m in body["messages"][size:-1])
 
 
 def test_ollama_keeps_good_lines_when_one_runs_away(monkeypatch):
@@ -195,7 +328,7 @@ def test_ollama_glossary_and_speaker_reach_the_model(monkeypatch):
     terms = [{"term": "Vault", "arabic": "القبو"}, {"term": "Keep", "arabic": "الحصن"}]
     line = {"text": "Open the vault", "speaker": "Kael"}
     _, [body], _ = ollama(monkeypatch, lambda *_: "افتح القبو", [line], glossary=terms)
-    brief = body["messages"][0]["content"]
+    brief = _notes(body)
     assert "القبو" in brief and "Kael" in brief and "الحصن" not in brief
 
 

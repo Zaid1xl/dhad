@@ -203,6 +203,7 @@ function ProjectView(
           setSettings={props.setSettings}
           games={props.games}
           onStarted={setJob}
+          openLive={props.openLive}
         />
       )}
       {tab === "fonts" && <FontsTab {...{ project, busy, act }} />}

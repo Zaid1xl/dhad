@@ -9,12 +9,18 @@ from taarib.providers.base import Completion, Provider, ProviderError
 from taarib.store import Store
 
 
+def reply(line):
+    """Arabic with the line's markers, and about as long as the line if that is long."""
+    words = [f"كلمة{n}" for n in range(len(line["text"]) // 10)] if len(line["text"]) > 60 else []
+    return " ".join(["ترجمة", *words]) + " " + " ".join(re.findall(r"⟦\d+⟧", line["text"]))
+
+
 class FakeProvider(Provider):
     name = "claude"
 
     def __init__(self):
         self.requests = []
-        self.reply = lambda line: "ترجمة " + " ".join(re.findall(r"⟦\d+⟧", line["text"]))
+        self.reply = reply
         self.error = None
 
     async def complete(self, system, user, schema, model, effort, live=False):
@@ -73,10 +79,10 @@ def test_tags_are_hidden_from_the_model_and_restored(api, fake):
 
 
 def test_repeats_cost_one_call_then_none(api, fake):
-    first = run(api, "Continue", "Continue", "{0}/{1}")
+    first = run(api, "Carry on", "Carry on", "{0}/{1}")
     assert [r["status"] for r in first] == ["translated", "translated", "skipped"]
     assert len(fake.requests) == 1 and len(fake.requests[0]["lines"]) == 1
-    assert run(api, "Continue")[0]["status"] == "cached"
+    assert run(api, "Carry on")[0]["status"] == "cached"
     assert len(fake.requests) == 1
     assert api.get("/api/stats").json()["hits"] == 1
 

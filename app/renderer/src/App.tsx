@@ -90,9 +90,10 @@ export interface PageProps {
   games: Game[];
   reloadGames: () => Promise<void>;
   openSettings: () => void;
+  openLive: () => void;
 }
 
-function Shell(props: Omit<PageProps, "openSettings">) {
+function Shell(props: Omit<PageProps, "openSettings" | "openLive">) {
   const { t } = useText();
   const [page, setPage] = useState<Page>("live");
   const [update, setUpdate] = useState<UpdateNotice | null>(null);
@@ -100,7 +101,7 @@ function Shell(props: Omit<PageProps, "openSettings">) {
     void window.taarib.updateNotice().then(setUpdate);
     return window.taarib.onUpdateNotice(setUpdate);
   }, []);
-  const pageProps: PageProps = { ...props, openSettings: () => setPage("settings") };
+  const pageProps: PageProps = { ...props, openSettings: () => setPage("settings"), openLive: () => setPage("live") };
   return (
     <div className="shell">
       <header className="titlebar" />

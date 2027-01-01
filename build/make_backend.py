@@ -32,9 +32,18 @@ RUNTIME = ("msvcp140.dll", "msvcp140_1.dll")
 CHECK = """
 import cv2, ctranslate2, sentencepiece, onnxruntime, windows_capture, rapidocr, keyring, sys
 import anthropic, openai, google.genai, deep_translator, fontTools.ttLib, arabic_reshaper, bidi
-import taarib.api, taarib.files.fonts as fonts, taarib.live.ocr as ocr
+import zstandard, subprocess, cryptography.hazmat.primitives.ciphers
+import taarib.api, taarib.files.fonts as fonts, taarib.live.ocr as ocr, taarib.files.unreal.pak as pak
+assert pak._OODLE.with_name("LICENSE.txt").is_file()
+assert subprocess.run([sys.executable, "-I", "-B", pak._OODLE], input=b"").returncode == 0
 assert all(p.lower().startswith(sys.prefix.lower()) for p in sys.path), sys.path
 assert fonts._FOLDER.is_dir()
+import UnityPy, UnityPy.UnityPyBoost, taarib.files.unity.search, taarib.files.unity.drawing as drawing
+from UnityPy.helpers import Tpk, UnityVersion
+for kind in (28, 21, 128):  # the texture, material and font of Unity, described in UnityPy's own data file
+    assert Tpk.get_typetree_node(kind, UnityVersion.UnityVersion.from_str("2019.4.36f1")).m_Children
+assert drawing.letter(fonts.replacement("cairo", ""), 0xFE91, 32, 5, 4165).pixels.max() > 127
+assert "fmod_toolkit" not in sys.modules
 assert "WinVault" in type(keyring.get_keyring()).__name__ or keyring.get_keyring().priority >= 1
 ocr.warm_up()
 """
@@ -85,7 +94,8 @@ def main() -> None:
     )
     for source in list((TARGET / "Lib").rglob("*.py")):
         # OpenCV reads its own source files when it starts.
-        if source.with_suffix(".pyc").exists() and "cv2" not in source.parts:
+        # The Oodle helper is a program of its own, which Dhad starts by this name (unreal/pak.py).
+        if source.with_suffix(".pyc").exists() and not {"cv2", "oodle"} & set(source.parts):
             source.unlink()
     with zipfile.ZipFile(PACKAGES / "packages.zip", "w", zipfile.ZIP_DEFLATED) as archive:
         for name in ZIPPED:

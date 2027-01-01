@@ -21,7 +21,16 @@ _OTHERS = set(
     "ko kor korean kokr zh chi zho chinese zhcn zhtw zhhans zhhant schinese tchinese cn tr tur "
     "turkish trtr nl dut dutch nlnl uk ukr ukrainian ukua cs cze czech cscz hu hun hungarian sv "
     "swedish da danish fi finnish no norwegian el greek th thai vi vietnamese id indonesian "
-    "latam brazilian koreana ro romanian bg bulgarian he hebrew fa persian".split()
+    "latam brazilian koreana ro romanian bg bulgarian he hebrew fa persian farsi "
+    "sk slovak slovakian lt lithuanian lv latvian et estonian hr croatian sl slovenian slovene "
+    "sr serbian bosnian macedonian montenegrin albanian af afrikaans ca catalan galician basque "
+    "euskara ga irish gaelic welsh scottish icelandic faroese maltese luxembourgish belarusian "
+    "georgian armenian azerbaijani azeri kazakh uzbek turkmen kyrgyz tajik mongolian hindi bengali "
+    "urdu punjabi gujarati marathi tamil telugu kannada malayalam sinhala nepali burmese khmer lao "
+    "malay filipino tagalog javanese swahili zulu xhosa amharic hausa yoruba somali latin esperanto "
+    "kurdish pashto flemish castilian mandarin cantonese simplifiedchinese traditionalchinese "
+    "chinesesimplified chinesetraditional brazilianportuguese portuguesebrazil latinamericanspanish "
+    "spanishlatinamerica spanishmexico frenchcanada canadianfrench".split()
 )
 _WORDS_TOO = {"it", "no", "id"}  # also common key names, so no proof of a language
 

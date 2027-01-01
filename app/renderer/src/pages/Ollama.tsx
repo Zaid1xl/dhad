@@ -128,7 +128,7 @@ export function Ollama(props: {
   }
 
   const saved = settings.models.ollama;
-  const name = custom ?? choice ?? (saved || (state.models.find((m) => m.installed) ?? state.models[0]).name);
+  const name = custom ?? choice ?? (saved || (state.models.find((m) => m.installed) ?? state.models.find((m) => m.best)!).name);
   const model = state.models.find((m) => m.name === fullName(name));
   const typing = custom !== null || !model;
   const installed = model?.installed ?? false;
@@ -229,13 +229,13 @@ function ModelPicker(props: {
     <span className="model">
       <span>
         <strong dir="ltr">{model.name}</strong>
-        {model === props.models[0] && <em>⭐ {t("model_best")}</em>}
+        {model.best && <em>⭐ {t("model_best")}</em>}
         <bdi dir="ltr">{n(model.gigabytes)} GB</bdi>
         <span className={model.installed ? "status cached" : "status"}>
           {t(model.installed ? "model_installed" : "model_absent")}
         </span>
       </span>
-      <small>{t(model.ranked ? described(model) : "model_yours")}</small>
+      <small>{t(model.tier === "own" ? "model_yours" : described(model))}</small>
     </span>
   );
   const current = props.models.find((m) => m.name === props.value);
@@ -250,9 +250,14 @@ function ModelPicker(props: {
           onChange={(e) => props.onChange(e.target.value)}
         >
           <button type="button">{current ? row(current) : t("model_custom")}</button>
-          {props.models.map((model) => (
-            <option key={model.name} value={model.name}>{row(model)}</option>
-          ))}
+          {(["light", "quality", "own"] as const).map((tier) => {
+            const models = props.models.filter((m) => m.tier === tier);
+            return models.length > 0 && (
+              <optgroup key={tier} label={t(`tier_${tier}`)}>
+                {models.map((model) => <option key={model.name} value={model.name}>{row(model)}</option>)}
+              </optgroup>
+            );
+          })}
           <option value={CUSTOM}>{t("model_custom")}</option>
         </select>
       )}

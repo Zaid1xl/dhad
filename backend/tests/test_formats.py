@@ -248,6 +248,6 @@ def test_scan_suggests_text_and_not_other_languages(tmp_path):
     for name, text in files.items():
         (tmp_path / name).parent.mkdir(exist_ok=True)
         (tmp_path / name).write_text(text)
-    found = {f["path"]: f["suggested"] for f in scan(tmp_path, set())}
+    found = {f["path"]: f["suggested"] for f in scan(tmp_path, set())["files"]}
     assert found == {"loc/en.json": True, "loc/fr.json": False, "engine.json": False}
-    assert len(scan(SAMPLE, set())) >= 7 and DEFAULT
+    assert len(scan(SAMPLE, set())["files"]) >= 7 and DEFAULT

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { app, type BrowserWindow, dialog, ipcMain, type OpenDialogOptions, shell } from "electron";
 
-const TEXT = ["json", "jsonc", "archive", "csv", "tsv", "xml", "resx", "ini", "cfg", "properties", "lang", "txt", "po", "pot", "srt", "vtt"];
+const TEXT = ["json", "jsonc", "archive", "csv", "tsv", "xml", "resx", "ini", "cfg", "properties", "lang", "txt", "po", "pot", "srt", "vtt", "locres"];
 
 const PICK: Record<string, OpenDialogOptions> = {
   folder: { properties: ["openDirectory"] },

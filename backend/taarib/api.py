@@ -17,6 +17,7 @@ from .files.text import FileError
 from .live.routes import live_routes
 from .live.service import LiveError, LiveService
 from .offline_model import OfflineModel
+from .ollama_fast import FastLane
 from .ollama_setup import OllamaSetup
 from .protect import TagError, check, compile_patterns, protect
 from .providers.base import ProviderError
@@ -147,6 +148,7 @@ def create_app(
         offline.stop()
         await ollama.close()
         files.stop()
+        lane.close()
         await live.stop()
 
     app = FastAPI(
@@ -367,6 +369,7 @@ def create_app(
             settings = store.settings()
             name = chosen(settings)
             if model := settings["models"][name]:
+                lane.close()  # the game and the subtitles need the graphics memory more than a batch
                 engine = provider(name)
                 game = store.game(settings["live"]["game_id"]) or store.game(GENERAL_GAME)
                 brief = prompts.system_prompt(
@@ -389,7 +392,14 @@ def create_app(
         name = chosen(settings)
         return name, settings["models"][name], settings["effort"]
 
-    files = FileService(store, run, engine)
+    lane = FastLane()
+
+    async def hurry(letters: int) -> None:
+        settings = store.settings()
+        if chosen(settings) == "ollama" and not live.state()["running"] and settings["models"]["ollama"]:
+            await lane.open(provider("ollama"), settings["ollama_url"], settings["models"]["ollama"], letters)
+
+    files = FileService(store, run, engine, hurry, lane.close)
     app.include_router(file_routes(files))
 
     @app.get("/api/memory")

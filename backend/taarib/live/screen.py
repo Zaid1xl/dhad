@@ -23,7 +23,7 @@ MAX_BLOCKS = 80
 PARALLEL = 3
 REST_SECONDS = 5.0  # after an engine error that would hit every text
 REMEMBERED = 3000
-_LINE_ERRORS = ("tags", "foreign", "no_reply", "bad_output", "refusal", "truncated")
+_LINE_ERRORS = ("tags", "foreign", "no_reply", "bad_output", "refusal", "truncated", "gibberish")
 _NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
 
 

@@ -106,7 +106,8 @@ CREATE TABLE IF NOT EXISTS projects (
     folder TEXT NOT NULL COLLATE NOCASE UNIQUE,
     game_id INTEGER NOT NULL DEFAULT 1 REFERENCES games(id) ON DELETE SET DEFAULT,
     legacy INTEGER NOT NULL DEFAULT 0,
-    wrap INTEGER NOT NULL DEFAULT 0
+    wrap INTEGER NOT NULL DEFAULT 0,
+    aes_key TEXT NOT NULL DEFAULT ''        -- opens an Unreal game's encrypted archives
 );
 
 CREATE TABLE IF NOT EXISTS project_files (
@@ -140,9 +141,9 @@ CREATE INDEX IF NOT EXISTS file_strings_order ON file_strings (file_id, position
 CREATE TABLE IF NOT EXISTS patches (
     project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     path TEXT NOT NULL,
-    kind TEXT NOT NULL,                     -- text or font
-    detail TEXT NOT NULL DEFAULT '',        -- the font used
-    original_sha TEXT NOT NULL,
+    kind TEXT NOT NULL,                     -- text, font, unity or pak
+    detail TEXT NOT NULL DEFAULT '',        -- the font used, or what a pak or unity file holds
+    original_sha TEXT NOT NULL,             -- empty: the game never had this file
     applied_sha TEXT NOT NULL,
     revision INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (project_id, path)
@@ -179,6 +180,9 @@ class Store:
         self.db.execute("PRAGMA synchronous = NORMAL")
         self.db.execute("PRAGMA foreign_keys = ON")
         self.db.executescript(_SCHEMA)
+        # Version 1.3.0 added this. Older databases have the table without it.
+        if "aes_key" not in {r["name"] for r in self.db.execute("PRAGMA table_info(projects)")}:
+            self.db.execute("ALTER TABLE projects ADD COLUMN aes_key TEXT NOT NULL DEFAULT ''")
         self.db.execute(
             "INSERT OR IGNORE INTO games (id, name) VALUES (?, 'General')", (GENERAL_GAME,)
         )
@@ -290,6 +294,25 @@ class Store:
             "updated_at = CURRENT_TIMESTAMP RETURNING id",
             row,
         ).fetchone()["id"]
+
+    def short_lines(self, game_id: int) -> list[dict]:
+        """Saved lines that could be labels: short, spoken by nobody and not corrected by hand."""
+        return self._all(
+            "SELECT id, source, target FROM translations "
+            "WHERE game_id = ? AND edited = 0 AND speaker = '' AND length(source) < 60",
+            (game_id,),
+        )
+
+    def correct(self, changes: list[tuple[str, int]]) -> None:
+        """[(target, id)], all or none."""
+        if changes:
+            self.db.execute("BEGIN")
+            try:
+                self.db.executemany("UPDATE translations SET target = ? WHERE id = ?", changes)
+            except BaseException:
+                self.db.execute("ROLLBACK")
+                raise
+            self.db.execute("COMMIT")
 
     def forget_edits(self, line_key: str) -> None:
         self.db.execute("UPDATE translations SET edited = 0 WHERE line_key = ?", (line_key,))

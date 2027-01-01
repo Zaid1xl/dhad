@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { HOTKEYS, type Hotkey, type LiveMode, type LiveSettings, type LiveState } from "../../../shared";
 import { api, GENERAL_GAME, isReady, type Settings } from "../api";
 import type { PageProps } from "../App";
+import { isHeavy } from "../models";
 import { toProblem, useText } from "../strings";
 import { Advanced, Choice, Field, GameSelect, PageHead, Problem, type ProblemInfo } from "../ui";
 
@@ -146,6 +147,9 @@ export function LivePage({ settings, setSettings, games, openSettings }: PagePro
           <Problem value={problem ?? state?.problem ?? null} />
         </li>
       </ol>
+      {settings.provider === "ollama" && isHeavy(settings.models.ollama) && (
+        <p className="tip">{t("live_heavy")}</p>
+      )}
 
       <Advanced>
         <h2>{t("live_game")}</h2>

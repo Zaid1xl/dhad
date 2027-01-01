@@ -1,6 +1,8 @@
 """Projects through the API: translate, install, restore, fonts, export. All in temporary folders."""
 
+import json
 import shutil
+import threading
 import time
 import zipfile
 
@@ -58,7 +60,7 @@ def rows(api, file_id, **query):  # noqa: F811
 
 def test_translate_install_restore(api, project, game):  # noqa: F811
     original = {p: p.read_bytes() for p in game.rglob("*") if p.is_file()}
-    found = ok(api.get(f"/api/files/projects/{project}/scan"))
+    found = ok(api.get(f"/api/files/projects/{project}/scan"))["files"]
     paths = [f["path"] for f in found if f["suggested"]]
     assert len(paths) == 7
     assert sum(f["strings"] for f in add(api, project, *paths)) == sum(f["strings"] for f in found if f["suggested"])
@@ -209,10 +211,10 @@ def test_a_correction_reaches_the_same_line_everywhere(api, project, game):  # n
 def test_translating_one_string_again(api, fake, project):  # noqa: F811
     [file] = add(api, project, "Localization/menu.csv")
     batch(api, project)
-    fake.reply = lambda line: "جديد"
-    row = rows(api, file["id"], q="Quit")[0]
+    fake.reply = lambda line: "جديد " + " ".join(line.get("markers", ()))
+    row = rows(api, file["id"], q="open the door")[0]
     ok(api.post(f"/api/files/strings/{row['id']}/translate"))
-    assert rows(api, file["id"], q="Quit")[0]["target"] == "جديد"
+    assert rows(api, file["id"], q="open the door")[0]["target"] == "جديد [Button_A]"
 
 
 def test_csv_columns_can_be_changed(api, project):  # noqa: F811
@@ -334,7 +336,7 @@ def test_legacy_fix_is_written_to_the_file_only(api, project, game):  # noqa: F8
     ok(api.patch(f"/api/files/projects/{project}", json={"legacy": True}))
     ok(post(api, project, "install"))
     assert "ﺔﻤﺟﺮﺗ" in (game / "Localization/menu.csv").read_text(encoding="utf8")
-    assert rows(api, file["id"])[0]["target"].startswith("ترجمة")
+    assert rows(api, file["id"])[0]["target"] == "لعبة جديدة"
 
 
 # Fonts and sharing
@@ -396,6 +398,120 @@ def test_backup_of_an_older_version_is_kept(tmp_path):
     assert (tmp_path / "b" / f"a.txt.{sha(b'one')[:8]}.old").read_bytes() == b"one"
 
 
+def test_a_file_that_is_read_for_a_moment_is_still_written(tmp_path):
+    (tmp_path / "a.txt").write_bytes(b"old")
+    reader = (tmp_path / "a.txt").open("rb")
+    threading.Timer(0.25, reader.close).start()
+    Workspace(tmp_path, tmp_path / "b").write("a.txt", b"new")
+    assert (tmp_path / "a.txt").read_bytes() == b"new"
+    assert [p.name for p in tmp_path.iterdir()] == ["a.txt"]
+
+
 def test_one_file_can_be_opened_directly(api, game):  # noqa: F811
     view = ok(api.post("/api/files/file", json={"path": str(game / DIALOGUE)}))
     assert view["files"][0]["path"] == "dialogue.json" and FileService
+
+
+def test_failed_strings_come_first(api, project, fake):  # noqa: F811
+    [file] = add(api, project, DIALOGUE)
+    last = [r for r in rows(api, file["id"]) if r["status"] == "new" and not r["tags"]][-1]
+    normal = fake.reply
+    fake.reply = lambda line: "نص " * 9 if line["text"] == last["source"] else normal(line)
+    job = batch(api, project)
+    page = ok(api.get(f"/api/files/{file['id']}/strings"))
+    states = [r["status"] for r in page["rows"]]
+    failed = states.count("error")
+    assert 0 < failed == page["failed"] == job["errors"] and states[:failed] == ["error"] * failed
+    assert last["id"] in [r["id"] for r in page["rows"][:failed]]
+    assert page["rows"][0]["error"]["code"] == "gibberish"
+    rest = [r["id"] for r in page["rows"][failed:]]
+    assert rest == sorted(rest)  # the others stay in the order of the file
+    # The button that shows only these has the same number, also during a search.
+    only = ok(api.get(f"/api/files/{file['id']}/strings", params={"only": "error"}))
+    assert only["total"] == only["failed"] == failed
+    assert ok(api.get(f"/api/files/{file['id']}/strings", params={"q": "zzzz"}))["failed"] == failed
+    # Once put right, it goes back to its place.
+    ok(api.patch(f"/api/files/strings/{last['id']}", json={"target": "نص صحيح"}))
+    assert ok(api.get(f"/api/files/{file['id']}/strings"))["failed"] < failed
+
+
+@pytest.mark.parametrize("name, suggested, other", [
+    ("English.json", True, False), ("Slovak.json", False, True), ("Lithuanian.json", False, True),
+    ("Serbian (Cyrillic).json", False, True), ("Spanish (Latin America).json", False, True),
+    ("(GAME PREVIEW) English.json", False, False), ("Smoketest.json", False, False),
+    ("PrivacyPolicy.json", False, False), ("TermsOfService.json", False, False),
+])  # fmt: skip
+def test_only_the_english_file_is_chosen(api, tmp_path, name, suggested, other):  # noqa: F811
+    game = tmp_path / "multi"
+    game.mkdir()
+    texts = {f"k{n}": f"{verb} the old door and wait for me." for n, verb in enumerate(["Open", "Close", "Find"])}
+    (game / name).write_text(json.dumps(texts))
+    (game / "English.json").write_text(json.dumps(texts))
+    (game / "German.json").write_text(json.dumps(texts))
+    project = ok(api.post("/api/files/folder", json={"path": str(game)}))["id"]
+    found = {f["path"]: f for f in ok(api.get(f"/api/files/projects/{project}/scan"))["files"]}
+    assert (found[name]["suggested"], bool(found[name]["other_language"])) == (suggested, other)
+    assert found["English.json"]["suggested"] and not found["German.json"]["suggested"]
+
+
+# Menu labels and garbled texts
+
+GARBLED = ".a,...REC.rffly0zqqgyfcqbaNflaqrfyraf,rrubjzryrfst,:tfsrfegAttqf5ft01 S2GfBBVPGEBNGA vvvvvrrgg vpr yczzkgppppe"
+
+
+def menu(api, tmp_path, texts):  # noqa: F811
+    (tmp_path / "m").mkdir()
+    (tmp_path / "m/English.json").write_text(json.dumps(texts), encoding="utf-8")
+    project = ok(api.post("/api/files/folder", json={"path": str(tmp_path / "m")}))["id"]
+    return project, add(api, project, "English.json")[0]
+
+
+def test_labels_and_garbled_texts_need_no_engine(api, fake, tmp_path):  # noqa: F811
+    project, file = menu(api, tmp_path, {"Quit": "Quit", "More": "Read more...", "Story_AuroraConsole1": GARBLED})
+    estimate = ok(post(api, project, "estimate"))
+    assert estimate["to_translate"] == 0
+    job = batch(api, project)
+    assert job["errors"] == 0 and job["done"] == 3 and fake.requests == []
+    found = {r["key"]: (r["status"], r["target"]) for r in rows(api, file["id"])}
+    assert list(found.values()) == [("translated", "خروج"), ("translated", "اقرأ المزيد...")]
+    assert [r["source"] for r in rows(api, file["id"], only="excluded")] == [GARBLED]
+    ok(post(api, project, "install"))
+    written = json.loads((tmp_path / "m/English.json").read_text(encoding="utf-8"))
+    assert written["Story_AuroraConsole1"] == GARBLED and written["Quit"] == "خروج"
+
+
+def test_a_garbled_text_that_failed_before_is_settled(api, fake, tmp_path, monkeypatch):  # noqa: F811
+    project, file = menu(api, tmp_path, {"a": GARBLED})
+    fake.error = ProviderError("gibberish")
+    with monkeypatch.context() as before:
+        before.setattr("taarib.quality.garbled", lambda _: False)
+        batch(api, project)
+    [row] = rows(api, file["id"])
+    assert row["status"] == "error"
+    assert batch(api, project)["errors"] == 0 and rows(api, file["id"]) == []
+    assert len(rows(api, file["id"], only="excluded")) == 1
+
+
+def test_labels_from_an_earlier_version_are_put_right(api, fake, tmp_path, monkeypatch):  # noqa: F811
+    texts = {"Quit": "Quit", "Credits": "Credits", "Back": "Back", "Line": "The reactor is cold"}
+    project, file = menu(api, tmp_path, texts)
+    fake.reply = lambda line: {"Quit": "أخلع اللعبة", "Credits": "الإعترافات"}.get(line["text"], "نص آخر")
+    with monkeypatch.context() as before:
+        before.setattr("taarib.ui_terms.label", lambda *_: None)
+        batch(api, project)
+        mine = next(r for r in rows(api, file["id"]) if r["source"] == "Back")
+        ok(api.patch(f"/api/files/strings/{mine['id']}", json={"target": "عودة"}))
+    asked = len(fake.requests)
+    ok(api.get(f"/api/files/projects/{project}"))
+    assert {r["source"]: r["target"] for r in rows(api, file["id"])} == {
+        "Quit": "خروج", "Credits": "طاقم العمل", "Back": "عودة", "The reactor is cold": "نص آخر",
+    }  # fmt: skip
+    assert len(fake.requests) == asked
+
+
+def test_only_the_kind_of_a_label_reaches_the_engine(api, fake, tmp_path):  # noqa: F811
+    project, _ = menu(api, tmp_path, {"SeamothMenu_Hull": "Hull upgrades", "Hull": "The hull is broken"})
+    batch(api, project)
+    lines = {n["text"]: n for request in fake.requests for n in request["lines"]}
+    assert lines["Hull upgrades"]["hint"] == "a label in a menu" and "hint" not in lines["The hull is broken"]
+    assert "SeamothMenu_Hull" not in json.dumps(fake.requests)

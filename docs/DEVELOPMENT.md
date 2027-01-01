@@ -25,7 +25,7 @@ automatic check says nothing. "Check for updates" on the same page asks at once.
    and publish with the installer attached. Drafts and pre-releases are not offered.
 
    ```
-   gh release create v1.2.0 dist/Dhad-Setup-1.2.0.exe --title "Dhad 1.2.0 · ضاد" --notes-file notes.md
+   gh release create v1.3.0 dist/Dhad-Setup-1.3.0.exe --title "Dhad 1.3.0 · ضاد" --notes-file notes.md
    ```
 
    In the notes, keep the Arabic inside `<div dir="rtl">` with a blank line after it and before `</div>`, or GitHub
@@ -34,6 +34,8 @@ automatic check says nothing. "Check for updates" on the same page asks at once.
 
 A release without an attached installer opens its page in the browser instead. The app
 downloads only from the same repository, and compares the file with the size and SHA-256 that GitHub reports.
+
+When you add a package, add its license to `THIRD_PARTY_LICENSES.md`. It must be compatible with the GPL 3.
 
 `build:exe` builds the interface, puts Python and every package into `dist/python`
 (`build/make_backend.py`), checks that they work alone, and packs everything with the settings in
@@ -86,12 +88,24 @@ short interface words can come out wrong ("HP"). Put those in the glossary.
 ### Ollama
 
 Choose Ollama under "Professional". The page installs it if it is missing (with winget, in a window you can
-watch), starts it, and offers a ranked list of models with their size. Choosing one that is not there yet shows a
+watch), starts it, and offers models in two tiers with their size: light ones for live translation, larger ones for
+files. Choosing one that is not there yet shows a
 download button, and the model is used as soon as it is ready. "Custom model" takes any name from
 [ollama.com/library](https://ollama.com/library). The list is `CATALOG` in `backend/taarib/ollama_setup.py`, and
 its descriptions are the `model_*` strings.
 
 If Dhad started Ollama, it stops it when it closes. One that was already running is left alone.
+
+**Speed.** Ollama answers one request at a time unless it was started with `OLLAMA_NUM_PARALLEL`. For more than about
+1,500 letters, Dhad therefore starts a second, temporary Ollama with 4 slots on a private port of this PC
+(`ollama_fast.py`), unloads the model from the first one, and ends the second one after the batch. It uses the normal
+Ollama instead if the model does not fit in graphics memory with 4 slots, if the address is another PC, or if anything
+goes wrong. Live translation comes first: starting it ends the second Ollama.
+
+Short lines without tags go 6 to a request. A wrong reply for such a list is not repaired: each line is asked again
+alone. Texts over 40 letters are held to a pattern that allows Arabic, the tags, and the names and signs of the
+original, but no diacritics. The last attempt is always free of the pattern. `quality.py` refuses replies that repeat
+themselves, pile up diacritics, contain letters of a third language, or leave out most of a text.
 
 ## Live overlay
 
@@ -135,9 +149,37 @@ Most of the wait for a subtitle is the engine's reply. If lines arrive late, cho
 | `.po`, `.pot` | gettext and Unreal's localization export, plurals included |
 | `.srt`, `.vtt` | Timing and tags stay |
 | `.txt` | Unity: UABEA text dumps and XUnity.AutoTranslator files |
+| `.locres` | Unreal, versions 0 to 3, loose or inside a `.pak` |
 
-Text packed inside Unity `.assets` or Unreal `.pak` files must be exported first with a tool such as UABEA or
-UnrealLocres, and imported again with it. The same goes for fonts inside such archives.
+### Unreal archives
+
+Dhad reads `.pak` versions 1 to 12 with Zlib, Gzip, Zstd, LZ4 or Oodle compression. Installing never changes the game's
+archives. It adds `Content/Paks/~mods/Dhad_Arabic_P.pak`, which the engine loads last, and restoring deletes it.
+
+- **Encrypted archives** need the game's AES key (hex or Base64). It is kept in Dhad's database on this PC.
+- **Version 12** hashes file names in a way that is not verified here, so those games get a version 11 patch.
+- **Signed archives** (`.sig`) and games with their own checks may ignore the patch. Dhad warns about `.sig` files.
+- **IoStore** (`.utoc`, `.ucas`) and text inside Unity's `.assets` cannot be changed. Dhad says so and points to live translation.
+- **Oodle** is unpacked by `files/unreal/oodle/unpack.py`, a separate program under the GPL 3 (see `LICENSE.txt` beside
+  it), because it uses pyooz. Never import it or `ooz` from the app. `make_backend.py` keeps its source in the package.
+
+Fonts inside Unreal archives cannot be replaced.
+
+### Unity fonts
+
+The "Fonts" tab lists the fonts inside `.assets` files, AssetBundles and `data.unity3d`, and replaces them with
+[UnityPy](https://github.com/K0lb3/UnityPy). Each file is rebuilt from its backup, so restoring gives the original bytes.
+
+- **Unity Font** holds a whole `.ttf` or `.otf`, which is exchanged.
+- **TMP Dynamic** draws letters from a Unity Font as the game runs. Its tables name letters by their place in the old
+  font, so both change together: the tables are emptied and the texture grows to 2048 x 2048.
+- **TMP SDF** (static) has only the letters drawn in advance. They stay, and Basic Latin, Arabic and its presentation
+  forms are drawn into space added to the texture, with the same padding and distance range.
+- Most games do not describe TextMeshPro's classes, so `layouts.py` does. A layout is used only if it reads an asset to
+  its last byte and writes the same bytes again. After writing, every other object must be unchanged.
+- Addressables can check a CRC-32 of a bundle. `checksum.py` keeps the old one, using unused bytes between objects.
+- UnityPy's libraries for sound and packed pictures are left out in `pyproject.toml`. FMOD is not free software.
+- Not possible: fonts drawn as pictures, encrypted bundles, files over 1.5 GB, and games that check their own files.
 
 **Arabic looks wrong?** Empty boxes: replace the font on the "Fonts" tab. Separate, reversed letters: turn on
 "Legacy engine Arabic fix" and install again. If long sentences then show their lines in the wrong
@@ -181,7 +223,11 @@ backend/
     translator.py   Pipeline: protect, look up, translate, verify, remember
     prompts.py      Localization brief and style presets
     providers/      One file per engine. machine.py is shared by the two free ones
+    quality.py      Is this a translation at all? Finds repeats, foreign letters, stray diacritics
+                    Also finds texts a game garbled on purpose, which are left as they are
+    ui_terms.py     Fixed Arabic for menu labels, used without an engine, and what a key says about a label
     ollama_setup.py   Finds, installs and starts Ollama, and downloads its models
+    ollama_fast.py    A second, temporary Ollama that translates 4 texts at once
     offline_model.py  Downloads and converts the offline model
     store.py        SQLite: settings, games, glossaries, translation memory, usage
     api.py          HTTP routes
@@ -197,6 +243,8 @@ backend/
       service.py    Start, stop, snapshot, events for the shell
       routes.py     HTTP routes under /api/live
     files/
+      unreal/       Reads .pak and .locres, and writes the patch
+      pace.py       Time left, by letters, from the last 25 strings
       formats/      One parser per format. Each records where a string is, so only that is replaced
       scan.py       Finds files with text in a game's folder
       records.py    Projects, files, strings and patches in SQLite
@@ -205,6 +253,7 @@ backend/
       estimate.py   Tokens and cost before a batch
       shaping.py    The legacy engine fix
       fonts.py      Finds, checks and replaces fonts. bundled_fonts/ holds Cairo and Tajawal (OFL)
+      unity/        Fonts inside the files of Unity games
       export.py     The .zip with its README
       routes.py     HTTP routes under /api/files
   demo_game.py      The pretend game

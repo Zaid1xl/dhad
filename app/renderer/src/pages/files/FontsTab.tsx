@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api";
 import { toProblem, useText } from "../../strings";
-import { Choice, Problem, type ProblemInfo } from "../../ui";
-import { Failures } from "./InstallTab";
+import { Choice, FilePath, Problem, type ProblemInfo } from "../../ui";
+import { Failures, LegacyHint } from "./InstallTab";
+import { suggestedFonts, toggleFont } from "./review";
 import type { FileResult, FontFile, TabProps } from "./types";
 
+/** The names Unity's own editor uses. */
+const KINDS = { font: "Unity Font", tmp_dynamic: "TMP Dynamic", tmp_static: "TMP SDF", file: "" };
+
 export function FontsTab({ project, busy, act }: TabProps) {
-  const { t, n } = useText();
+  const { t, n, problem: text } = useText();
   const [fonts, setFonts] = useState<FontFile[] | null>(null);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [font, setFont] = useState<"cairo" | "tajawal" | "own">("cairo");
@@ -21,7 +25,7 @@ export function FontsTab({ project, busy, act }: TabProps) {
         const found = await api<FontFile[]>("GET", `${path}/fonts`);
         setFonts(found);
         setProblem(null);
-        if (first) setChosen(new Set(found.filter((f) => !f.arabic && !f.error).map((f) => f.path)));
+        if (first) setChosen(suggestedFonts(found));
       } catch (error) {
         setProblem(toProblem(error));
       }
@@ -30,11 +34,6 @@ export function FontsTab({ project, busy, act }: TabProps) {
   );
   useEffect(() => void load(true), [load]);
 
-  function toggle(file: string) {
-    const next = new Set(chosen);
-    if (!next.delete(file)) next.add(file);
-    setChosen(next);
-  }
   async function pick() {
     const file = await window.taarib.pick("font");
     if (file) setOwn(file);
@@ -44,6 +43,8 @@ export function FontsTab({ project, busy, act }: TabProps) {
       setResults(await action());
       await load();
     });
+
+  const embedded = fonts?.some((f) => f.kind !== "file");
 
   return (
     <>
@@ -58,6 +59,7 @@ export function FontsTab({ project, busy, act }: TabProps) {
       )}
       {fonts && fonts.length > 0 && (
         <>
+          {embedded && <p>{t("fonts_embedded")}</p>}
           <ul className="list ticks">
             {fonts.map((f) => (
               <li key={f.path}>
@@ -66,12 +68,21 @@ export function FontsTab({ project, busy, act }: TabProps) {
                     type="checkbox"
                     checked={chosen.has(f.path)}
                     disabled={f.error !== null}
-                    onChange={() => toggle(f.path)}
+                    onChange={() => setChosen(toggleFont(chosen, fonts, f.path))}
                   />
-                  <span dir="ltr">{f.path}</span>
+                  {f.kind === "file" ? (
+                    <span><FilePath path={f.path.split("|")[0]} /></span>
+                  ) : (
+                    <span>
+                      <span dir="ltr" className="path">{f.name}</span>
+                      <small className="archive" title={f.path.split("|")[0]}>
+                        <bdi dir="ltr">{KINDS[f.kind]} · {f.path.split("|")[0].split("/").pop()}</bdi>
+                      </small>
+                    </span>
+                  )}
                 </label>
                 <small className={f.arabic ? "status cached" : "status error"}>
-                  {f.error ? t("error_bad_font") : t(f.arabic ? "fonts_arabic" : "fonts_no_arabic")}
+                  {f.error ? text(f.error.code) : t(f.arabic ? "fonts_arabic" : "fonts_no_arabic")}
                   {f.arabic && !f.shapes && Boolean(project.legacy) && ` · ${t("fonts_no_shapes")}`}
                 </small>
                 {f.state === "applied" && (
@@ -84,7 +95,24 @@ export function FontsTab({ project, busy, act }: TabProps) {
                     {t("restore_one")}
                   </button>
                 )}
-                {f.state === "changed" && <small className="status error">{t("files_changed")}</small>}
+                {f.state === "changed" && (
+                  <>
+                    <small className="status error">{t("files_changed")}</small>
+                    <button
+                      type="button"
+                      className="quiet"
+                      disabled={busy}
+                      onClick={() =>
+                        void act(async () => {
+                          await api("POST", `${path}/accept`, { path: f.path.split("|")[0] });
+                          await load(true);
+                        })
+                      }
+                    >
+                      {t("files_accept")}
+                    </button>
+                  </>
+                )}
               </li>
             ))}
           </ul>
@@ -123,6 +151,9 @@ export function FontsTab({ project, busy, act }: TabProps) {
             </button>
             <small>{t("fonts_backup")}</small>
           </div>
+          {embedded && project.installed.some((f) => f.kind === "unity") && (
+            <LegacyHint {...{ project, busy, act }} />
+          )}
         </>
       )}
     </>
