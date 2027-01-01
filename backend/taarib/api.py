@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
-from . import providers
+from . import prompts, providers
 from .files.routes import file_routes
 from .files.service import FileService
 from .files.text import FileError
@@ -59,6 +59,7 @@ class SettingsIn(BaseModel):
     ollama_url: Annotated[str, StringConstraints(pattern=r"^https?://\S+$")] | None = None
     effort: Literal["low", "medium", "high"] | None = None
     live: LiveSettingsIn | None = None
+    auto_update: bool | None = None
     prices: dict[Name, tuple[Price, Price]] | None = None
 
 
@@ -339,15 +340,48 @@ def create_app(
         lines = [Line(**line.model_dump()) for line in body.lines]
         return await run(game_or_404(body.game_id), lines, body.style, force=body.force)
 
-    async def translate_subtitle(text: str, history: list[dict], force: bool) -> dict:
-        game = store.game(store.settings()["live"]["game_id"]) or store.game(GENERAL_GAME)
-        # Low effort: a subtitle is only useful while its scene is still on screen.
-        [result] = await run(
-            game, [Line(text)], effort="low", force=force, history=history, keep_edits=True
-        )
-        return result
+    class LiveEngine:
+        """The user's engine, set up for text that is on screen right now."""
 
-    live = LiveService(store, translate_subtitle, shell_pid)
+        @staticmethod
+        async def _run(texts: list[str], **options) -> list[dict | None]:
+            game = store.game(store.settings()["live"]["game_id"]) or store.game(GENERAL_GAME)
+            # Low effort: a subtitle is only useful while its scene is still on screen.
+            lines = [Line(text) for text in texts]
+            return await run(game, lines, effort="low", keep_edits=True, live=True, **options)
+
+        async def subtitle(self, text: str, history: list[dict], force: bool) -> dict:
+            return (await self._run([text], force=force, history=history))[0]
+
+        async def texts(self, texts: list[str], force: bool, cached_only: bool) -> list[dict | None]:
+            return await self._run(texts, force=force, cached_only=cached_only)
+
+        @staticmethod
+        def chunk_size() -> int:
+            """Paid engines read their brief once for each request, so they get a few texts at a
+            time. The others answer one by one anyway, and each answer is shown as it comes."""
+            return 4 if chosen(store.settings()) in providers.CLOUD else 1
+
+        @staticmethod
+        async def warm_up() -> None:
+            settings = store.settings()
+            name = chosen(settings)
+            if model := settings["models"][name]:
+                engine = provider(name)
+                game = store.game(settings["live"]["game_id"]) or store.game(GENERAL_GAME)
+                brief = prompts.system_prompt(
+                    game["style"], game["name"], game["notes"], engine.short_brief, live=True
+                )
+                await engine.warm_up(model, brief)
+
+        @staticmethod
+        async def cool_down() -> None:
+            settings = store.settings()
+            name = chosen(settings)
+            if model := settings["models"][name]:
+                await provider(name).cool_down(model)
+
+    live = LiveService(store, LiveEngine(), shell_pid)
     app.include_router(live_routes(live))
 
     def engine() -> tuple[str, str, str]:

@@ -7,9 +7,12 @@ import cv2
 
 from ..store import Store
 from . import ocr, windows
-from .capture import Capture, CaptureError, Region, grab
+from .capture import WHOLE, Capture, CaptureError, grab
 from .context import ContextMemory
-from .session import Session, Translate
+from .diff import Region
+from .screen import ScreenSession
+from .session import Session
+from .watch import Watch
 
 # The usual place for subtitles, until the user draws a region.
 DEFAULT_REGION: Region = (0.1, 0.7, 0.8, 0.25)
@@ -25,16 +28,18 @@ class LiveError(Exception):
 
 
 class LiveService:
-    def __init__(self, store: Store, translate: Translate, shell_pid: int):
+    def __init__(self, store: Store, engine, shell_pid: int):
+        """`engine` has subtitle, texts, chunk_size, warm_up and cool_down. See LiveEngine in api.py."""
         self._store = store
-        self._translate = translate
+        self._engine = engine
         self._shell_pid = shell_pid
         self._memory = ContextMemory(store.settings()["live"]["context"])
         self._window: windows.Window | None = None  # last one used
-        self._session: Session | None = None
+        self._session: Watch | None = None
         self._task: asyncio.Task | None = None
         self._problem: dict | None = None  # why the last run ended
         self._listeners: set[asyncio.Queue] = set()
+        self._warming: asyncio.Task | None = None
         self._game = store.settings()["live"]["game_id"]
         self._lock = asyncio.Lock()  # start and stop wait for Windows, so two could overlap
 
@@ -53,9 +58,13 @@ class LiveService:
             "paused": bool(session and session.paused),
             "window": window and {"hwnd": window.hwnd, "title": window.title},
             "region": window and self._region(window),
+            "mode": self._mode(),
             "context": self._memory.lines(),
             "problem": session.problem if session else self._problem,
         }
+
+    def _mode(self) -> str:
+        return self._store.settings()["live"]["mode"]
 
     def _region(self, window: windows.Window) -> Region:
         return tuple(self._store.settings()["live"]["regions"].get(window.profile, DEFAULT_REGION))
@@ -94,21 +103,39 @@ class LiveService:
         if self._window and self._window.hwnd != window.hwnd:
             self._memory.clear()  # another game, another conversation
         self._window = window
-        region = self._region(window)
+        full = self._mode() == "full"
+        region = WHOLE if full else self._region(window)
         try:
             capture = await asyncio.to_thread(Capture, window.hwnd, region)
         except CaptureError as error:
             raise LiveError("capture", str(error))
         self._problem = None
-        self._session = Session(
-            window, region, capture, self._translate, self._memory, self._from_session
-        )
+        engine, emit = self._engine, self._from_session
+        if full:
+            self._session = ScreenSession(window, capture, engine.texts, engine.chunk_size, emit)
+        else:
+            self._session = Session(window, region, capture, engine.subtitle, self._memory, emit)
         self._task = asyncio.create_task(self._run(self._session))
         ocr.WORKER.submit(ocr.warm_up)
+        self._prepare(self._engine.warm_up)
         self._changed()
         return self.state()
 
-    async def _run(self, session: Session) -> None:
+    def _prepare(self, action) -> None:
+        """Loads or releases the engine's model while other things go on. If it cannot, the first
+        translation says why."""
+
+        async def quietly() -> None:
+            try:
+                await action()
+            except Exception:
+                pass
+
+        if self._warming:
+            self._warming.cancel()
+        self._warming = asyncio.create_task(quietly())
+
+    async def _run(self, session: Watch) -> None:
         try:
             await session.run()
             self._problem = {"code": "window_closed", "message": ""}
@@ -117,12 +144,15 @@ class LiveService:
         except Exception as error:
             self._problem = {"code": "capture", "message": str(error)}
         self._session = None
+        self._prepare(self._engine.cool_down)
         self._changed()
 
     async def _stop(self) -> dict:
         if self._task:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
+        if self._session:
+            self._prepare(self._engine.cool_down)
         self._session = self._task = self._problem = None
         self._changed()
         return self.state()
@@ -149,7 +179,30 @@ class LiveService:
         if settings["game_id"] != self._game:
             self._memory.clear()
         self._game = settings["game_id"]
+        if self._session:
+            self._session.settings_changed()
+            self._prepare(self._engine.warm_up)
         self._changed()
+
+    async def set_mode(self, mode: str) -> dict:
+        """Takes effect at once, also while running."""
+        async with self._lock:
+            self._store.save_settings({"live": {"mode": mode}})
+            if self._session:
+                return await self._start(self._session.window.hwnd)
+            self._changed()
+            return self.state()
+
+    def timing(self) -> dict | None:
+        """How long recent translations took, in milliseconds: median and slowest."""
+        rows = list(self._session.timings) if self._session else []
+        if not rows:
+            return None
+        found = {"lines": len(rows)}
+        for name in rows[0]:
+            values = sorted(row[name] for row in rows)
+            found[name] = {"median": values[len(values) // 2], "slowest": values[-1]}
+        return found
 
     # Region and snapshot
 
@@ -169,7 +222,7 @@ class LiveService:
     async def set_region(self, hwnd: int, region: Region) -> dict:
         window = self._target(hwnd)
         self._store.save_settings({"live": {"regions": {window.profile: list(region)}}})
-        if self._session and self._session.window.hwnd == hwnd:
+        if self._session and self._session.window.hwnd == hwnd and self._mode() == "region":
             return await self.start(hwnd)
         if not self._session:
             self._window = window

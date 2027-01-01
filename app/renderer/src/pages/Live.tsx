@@ -1,13 +1,13 @@
 import { Play, RefreshCw, Square } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { HOTKEYS, type Hotkey, type LiveSettings, type LiveState } from "../../../shared";
+import { HOTKEYS, type Hotkey, type LiveMode, type LiveSettings, type LiveState } from "../../../shared";
 import { api, GENERAL_GAME, isReady, type Settings } from "../api";
 import type { PageProps } from "../App";
 import { toProblem, useText } from "../strings";
 import { Advanced, Choice, Field, GameSelect, PageHead, Problem, type ProblemInfo } from "../ui";
 
 type WindowInfo = { hwnd: number; title: string; exe: string; has_region: boolean };
-type LiveChanges = Partial<Omit<LiveSettings, "hotkeys">> & { hotkeys?: Partial<LiveSettings["hotkeys"]> };
+type LiveChanges = Partial<Omit<LiveSettings, "hotkeys" | "mode">> & { hotkeys?: Partial<LiveSettings["hotkeys"]> };
 
 const FONTS = [
   "IBM Plex Sans Arabic", "Segoe UI", "Tahoma", "Arial", "Dubai", "Sakkal Majalla",
@@ -53,6 +53,13 @@ export function LivePage({ settings, setSettings, games, openSettings }: PagePro
   const picked = chosen ?? state?.window?.hwnd ?? null;
   const target = windows.find((w) => w.hwnd === picked);
   const running = state?.running ?? false;
+  const full = live.mode === "full";
+  const paid = ["claude", "openai", "gemini"].includes(settings.provider);
+  const setMode = (mode: LiveMode) =>
+    attempt(async () => {
+      await api("PUT", "/live/mode", { mode });
+      setSettings(await api<Settings>("GET", "/settings"));
+    });
   const keys = (text: string) =>
     text.split(/(\{\w+\})/).map((part, i) => {
       const name = /^\{(\w+)\}$/.exec(part)?.[1] as Hotkey | undefined;
@@ -87,8 +94,19 @@ export function LivePage({ settings, setSettings, games, openSettings }: PagePro
           <small>{t("live_window_hint")}</small>
         </li>
         <li>
-          <h2>{t("step_region")}</h2>
-          <button
+          <h2>{t("step_mode")}</h2>
+          <Choice
+            label={t("step_mode")}
+            value={live.mode}
+            onChange={(mode) => void setMode(mode)}
+            options={(["region", "full"] as const).map((m) => ({
+              value: m,
+              label: t(`mode_${m}`),
+              hint: t(`mode_${m}_hint`),
+            }))}
+          />
+          {full && paid && <p className="notice small">{t("mode_full_paid")}</p>}
+          {!full && <><button
             type="button"
             disabled={!target || busy}
             onClick={() =>
@@ -101,7 +119,7 @@ export function LivePage({ settings, setSettings, games, openSettings }: PagePro
           >
             {t(target?.has_region ? "region_change" : "region_draw")}
           </button>
-          <small>{t(target?.has_region ? "region_saved" : "region_default")}</small>
+          <small>{t(target?.has_region ? "region_saved" : "region_default")}</small></>}
         </li>
         <li>
           <h2>{t("step_start")}</h2>

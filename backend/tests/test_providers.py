@@ -199,6 +199,31 @@ def test_ollama_glossary_and_speaker_reach_the_model(monkeypatch):
     assert "القبو" in brief and "Kael" in brief and "الحصن" not in brief
 
 
+def test_ollama_stays_loaded_for_live_mode(monkeypatch):
+    sent = []
+
+    async def call(self, method, path, body=None):
+        sent.append((path, body))
+        return {"message": {"content": "مرحبا"}, "done_reason": "stop"}
+
+    monkeypatch.setattr(OllamaProvider, "_call", call)
+    engine = OllamaProvider("http://x")
+    user = json.dumps({"lines": [{"id": 0, "text": "Hello"}]})
+    asyncio.run(engine.warm_up("m", "rules"))
+    asyncio.run(engine.complete("rules", user, prompts.SCHEMA, "m", "low", live=True))
+    asyncio.run(engine.complete("rules", user, prompts.SCHEMA, "m", "low"))
+    asyncio.run(engine.cool_down("m"))
+    (load, first), (_, brief), (_, live), (_, batch), (_, last) = sent
+    # The first subtitle finds everything before its own words already read.
+    assert brief["messages"][:-1] == live["messages"][:-1]
+    assert load == "/api/generate" and "prompt" not in first
+    # Another window size would load the model a second time.
+    assert first["options"]["num_ctx"] == live["options"]["num_ctx"] == batch["options"]["num_ctx"]
+    assert first["keep_alive"] == live["keep_alive"] == "30m" and "keep_alive" not in batch
+    assert live["options"]["num_predict"] < batch["options"]["num_predict"]
+    assert last["keep_alive"] == "5m"
+
+
 def test_ollama_model_without_a_thinking_switch(monkeypatch):
     def answer(_, body):
         if "think" in body:

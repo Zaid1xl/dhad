@@ -69,16 +69,21 @@ if (!app.requestSingleInstanceLock()) {
       if (!path.startsWith("/api/")) throw new Error("Unknown path");
       const reply = await backend.request(method, path, body);
       if (path === "/api/settings" && reply.status === 200) live.settingsChanged(reply.data);
+      if ((body as { auto_update?: boolean } | undefined)?.auto_update) void updates.look();
       return reply;
     });
     handleDialogs(() => window);
-    handleAbout(() => window);
+    const updates = handleAbout(() => window, async () => {
+      const reply = await backend.request("GET", "/api/settings");
+      return reply.status === 200 && (reply.data as { auto_update: boolean }).auto_update;
+    });
     app.on("will-quit", () => {
       live.stop();
       backend.stop();
     });
     createWindow();
     void live.start();
+    updates.start();
   });
   app.on("window-all-closed", () => app.quit());
 }

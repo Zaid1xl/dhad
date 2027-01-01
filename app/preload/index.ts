@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Bridge, DownloadState, LiveState } from "../shared";
+import type { Bridge, DownloadState, LiveState, UpdateNotice } from "../shared";
 
 const bridge: Bridge = {
   request: (method, path, body) => ipcRenderer.invoke("api", method, path, body),
@@ -16,6 +16,13 @@ const bridge: Bridge = {
   openLink: (name) => ipcRenderer.send("link", name),
   openDataFolder: () => ipcRenderer.send("data-folder"),
   checkUpdate: () => ipcRenderer.invoke("update:check"),
+  updateNotice: () => ipcRenderer.invoke("update:notice"),
+  onUpdateNotice: (listener) => {
+    const relay = (_event: unknown, notice: UpdateNotice) => listener(notice);
+    ipcRenderer.on("update:notice", relay);
+    return () => ipcRenderer.off("update:notice", relay);
+  },
+  updateLater: () => ipcRenderer.send("update:later"),
   downloadUpdate: () => ipcRenderer.send("update:download"),
   cancelUpdate: () => ipcRenderer.send("update:cancel"),
   installUpdate: () => ipcRenderer.send("update:install"),

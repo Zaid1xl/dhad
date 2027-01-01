@@ -135,12 +135,16 @@ async def translate(
     force: bool = False,
     history: list[dict] | None = None,
     keep_edits: bool = False,
-) -> list[dict]:
+    live: bool = False,
+    cached_only: bool = False,
+) -> list[dict | None]:
     """Returns one result per line, in order.
 
     history: earlier lines as {"text", "arabic"}, sent for reference only. The same line after a
     different conversation is a separate cache entry, because its pronouns may differ.
     keep_edits: with force, still use a line the user corrected by hand.
+    live: be quick. A short brief, a short answer and a single retry.
+    cached_only: ask no engine. Lines that are not saved come back as None.
 
     status: "translated", "cached", "skipped" (nothing to translate) or "error". On error the
     original text is returned, so a caller can never ship a line with broken tags.
@@ -168,8 +172,12 @@ async def translate(
             continue
         jobs.append(job)
 
+    if cached_only:
+        return results
+
     gate = asyncio.Semaphore(PARALLEL_CALLS)
-    system = prompts.system_prompt(style, game["name"], game["notes"], provider.short_brief)
+    options = {"live": True} if live else {}
+    system = prompts.system_prompt(style, game["name"], game["notes"], provider.short_brief, live)
 
     async def ask(chunk: list[Job]) -> list[Job]:
         """Translate a chunk and store the good lines. Returns the lines that came back broken."""
@@ -180,6 +188,7 @@ async def translate(
                 prompts.SCHEMA,
                 model,
                 effort,
+                **options,
             )
         store.add_usage(provider.name, reply.model, reply.usage)
         answers = {a["id"]: a["text"] for a in reply.data["translations"]}
@@ -232,7 +241,7 @@ async def translate(
 
     async def run(chunk: list[Job]) -> None:
         pending = await attempt(chunk)
-        for _ in range(provider.retries):
+        for _ in range(min(1, provider.retries) if live else provider.retries):
             # Alone, so one difficult line cannot spoil the others, and the hint is about it only.
             pending = sum(await asyncio.gather(*(attempt([job]) for job in pending)), [])
         for job in chunk:

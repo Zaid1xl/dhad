@@ -20,6 +20,8 @@ _TIMEOUT = httpx.Timeout(600.0, connect=5.0)
 # Ollama's default window is small and it silently drops what does not fit.
 _CONTEXT_TOKENS = 8192
 _PARALLEL = 2
+# Ollama unloads a model after five idle minutes, and loading it again takes many seconds.
+_KEEP_LIVE, _KEEP_AFTER = "30m", "5m"
 
 _MARKER = re.compile(r"⟦(\d+)⟧")
 _BRACES = re.compile(r"\{\s*(\d+)\s*\}")
@@ -50,7 +52,7 @@ class OllamaProvider(Provider):
         except ValueError as error:
             raise ProviderError("provider", "The server at this address is not Ollama.") from error
 
-    async def complete(self, system, user, schema, model, effort):
+    async def complete(self, system, user, schema, model, effort, live=False):
         payload = json.loads(user)
         usage = {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
         gate = asyncio.Semaphore(_PARALLEL)
@@ -62,7 +64,7 @@ class OllamaProvider(Provider):
                 if any(ch.isalpha() for ch in _MARKER.sub("", piece.text)):
                     async with gate:
                         piece.text = await self._ask(
-                            brief, piece.text, payload.get("previous", []), model, "fix" in line, usage
+                            brief, piece.text, payload.get("previous", []), model, "fix" in line, usage, live
                         )
             return {"id": line["id"], "text": "".join(piece.render() for piece in pieces)}
 
@@ -74,7 +76,8 @@ class OllamaProvider(Provider):
         return Completion({"translations": good}, model, usage)
 
     async def _ask(
-        self, brief: str, text: str, previous: list[dict], model: str, again: bool, usage: dict
+        self, brief: str, text: str, previous: list[dict], model: str, again: bool, usage: dict,
+        live: bool = False,
     ) -> str:
         examples = [*prompts.LOCAL_EXAMPLES, *((p["text"], p["arabic"]) for p in previous)]
         messages = [{"role": "system", "content": brief}]
@@ -89,11 +92,13 @@ class OllamaProvider(Provider):
             "stream": False,
             "options": {
                 "num_ctx": _CONTEXT_TOKENS,
-                "num_predict": 100 + 2 * len(text),  # ends an answer that repeats itself forever
+                "num_predict": (40 if live else 100) + 2 * len(text),  # ends an answer that repeats itself forever
                 "temperature": 0.5 if again else 0.2,  # the same question must not get the same answer
             },
             "think": False,  # qwen3 and others would think for seconds before each subtitle
         }
+        if live:
+            body["keep_alive"] = _KEEP_LIVE
         if again:
             body["format"] = _held_to(text)
         try:
@@ -120,6 +125,20 @@ class OllamaProvider(Provider):
         if answer[:1] in '"“«' and text[:1] not in '"“«':
             answer = answer.strip('"“”«»')
         return _BRACES.sub(r"⟦\1⟧", answer)
+
+    async def warm_up(self, model, system):
+        await self._keep(model, _KEEP_LIVE)
+        # Ollama remembers the start of a conversation. Reading the brief and the examples now
+        # saves the first subtitle that wait.
+        await self._ask(system, "Yes.", [], model, False, {"input_tokens": 0, "output_tokens": 0}, True)
+
+    async def cool_down(self, model):
+        await self._keep(model, _KEEP_AFTER)  # a game may need the graphics memory
+
+    async def _keep(self, model: str, time: str) -> None:
+        """A request without a prompt only loads the model. Another window size would load it twice."""
+        options = {"num_ctx": _CONTEXT_TOKENS}
+        await self._call("POST", "/api/generate", {"model": model, "keep_alive": time, "options": options})
 
     async def models(self):
         return [m["name"] for m in (await self._call("GET", "/api/tags")).get("models", [])]

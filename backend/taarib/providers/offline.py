@@ -41,6 +41,9 @@ class OfflineProvider(MachineProvider):
         self._pool = ThreadPoolExecutor(1, thread_name_prefix="offline")
         self._loaded = None
 
+    async def warm_up(self, model, system):
+        await asyncio.get_running_loop().run_in_executor(self._pool, self._load)
+
     async def translate(self, text: str) -> str:
         return await asyncio.get_running_loop().run_in_executor(self._pool, self._translate, text)
 

@@ -1,4 +1,4 @@
-import { BookOpen, FolderOpen, Info, Languages, MonitorPlay, Settings2 } from "lucide-react";
+import { BookOpen, Download, FolderOpen, Info, Languages, MonitorPlay, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api, type Game, type Settings } from "./api";
 import { AboutPage } from "./pages/About";
@@ -7,6 +7,7 @@ import { GlossaryPage } from "./pages/Games";
 import { LivePage } from "./pages/Live";
 import { SettingsPage } from "./pages/Settings";
 import { TranslatePage } from "./pages/Translate";
+import type { UpdateNotice } from "../../shared";
 import { type Key, LanguageContext, toProblem, useText } from "./strings";
 import { Problem, type ProblemInfo } from "./ui";
 
@@ -94,6 +95,11 @@ export interface PageProps {
 function Shell(props: Omit<PageProps, "openSettings">) {
   const { t } = useText();
   const [page, setPage] = useState<Page>("live");
+  const [update, setUpdate] = useState<UpdateNotice | null>(null);
+  useEffect(() => {
+    void window.taarib.updateNotice().then(setUpdate);
+    return window.taarib.onUpdateNotice(setUpdate);
+  }, []);
   const pageProps: PageProps = { ...props, openSettings: () => setPage("settings") };
   return (
     <div className="shell">
@@ -114,10 +120,33 @@ function Shell(props: Omit<PageProps, "openSettings">) {
             onClick={() => setPage(target)}
           >
             <Icon size={20} aria-hidden /> {t(label)}
+            {target === "about" && update && <i className="dot" role="img" aria-label={t("update_available")} />}
           </button>
         ))}
       </nav>
       <main>
+        {update && !update.dismissed && page !== "about" && (
+          <div className="notice update" role="status">
+            <span><Download size={20} aria-hidden /> {t("update_banner", { version: update.release.version })}</span>
+            <div className="actions">
+              <button
+                type="button"
+                className="primary"
+                onClick={() => {
+                  setPage("about");
+                  window.taarib.updateLater(); // seen, so it need not come back
+                  // Without an installer this would open the browser, which About explains first.
+                  if (update.release.installer) window.taarib.downloadUpdate();
+                }}
+              >
+                {t("update_now")}
+              </button>
+              <button type="button" className="quiet" onClick={() => window.taarib.updateLater()}>
+                {t("update_later")}
+              </button>
+            </div>
+          </div>
+        )}
         {/* Stays mounted so typed text and results survive a trip to another page. */}
         <div hidden={page !== "translate"}>
           <TranslatePage {...pageProps} />

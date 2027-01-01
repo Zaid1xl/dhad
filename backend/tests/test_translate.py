@@ -17,9 +17,9 @@ class FakeProvider(Provider):
         self.reply = lambda line: "ترجمة " + " ".join(re.findall(r"⟦\d+⟧", line["text"]))
         self.error = None
 
-    async def complete(self, system, user, schema, model, effort):
+    async def complete(self, system, user, schema, model, effort, live=False):
         payload = json.loads(user)
-        self.requests.append({"system": system, "model": model, **payload})
+        self.requests.append({"system": system, "model": model, "live": live, **payload})
         if self.error:
             raise self.error
         data = {"translations": [{"id": n["id"], "text": self.reply(n)} for n in payload["lines"]]}

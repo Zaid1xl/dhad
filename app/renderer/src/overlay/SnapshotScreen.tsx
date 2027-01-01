@@ -1,9 +1,8 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { Block, BlockResult, LiveSettings } from "../../../shared";
 import { useText } from "../strings";
+import { useFit } from "./fit";
 import type { ScreenState } from "./main";
-
-const SMALLEST = 11;
 
 export function SnapshotScreen({ look, blocks, results, failed }: ScreenState) {
   const { t, problem } = useText();
@@ -32,25 +31,7 @@ function Patch(props: { block: Block; result?: BlockResult; waiting: boolean; lo
   const [x, y, width, height] = block.box;
   const done = result && (result.status === "translated" || result.status === "cached");
 
-  // Starts at the size of the original and shrinks until the Arabic fits its box.
-  useLayoutEffect(() => {
-    const fit = () => {
-      const patch = element.current;
-      if (!patch || !done) return;
-      let size = Math.max(SMALLEST, block.line_height * innerHeight * 0.68);
-      patch.style.fontSize = `${size}px`;
-      while (size > SMALLEST && (patch.scrollHeight > patch.clientHeight || patch.scrollWidth > patch.clientWidth)) {
-        size = Math.max(SMALLEST, size - 1);
-        patch.style.fontSize = `${size}px`;
-      }
-      // Still too long at the smallest readable size: let the box grow downwards.
-      patch.style.height = patch.scrollHeight > patch.clientHeight ? "auto" : `${height * 100}%`;
-    };
-    fit();
-    void document.fonts.ready.then(fit);
-    addEventListener("resize", fit);
-    return () => removeEventListener("resize", fit);
-  }, [block, done, height]);
+  useFit(element, block.line_height, height, done ? result.text : undefined);
 
   if (!waiting && !done) return null; // numbers and failed lines keep their original
   return (

@@ -1,7 +1,7 @@
 import { Bug, Download, FolderGit2, FolderOpen, RefreshCw, Star } from "lucide-react";
 import { useEffect, useState } from "react";
 import { DEVELOPER, hasRepo, type Link } from "../../../app-links";
-import type { DownloadState, UpdateCheck } from "../../../shared";
+import type { DownloadState, UpdateCheck, UpdateNotice } from "../../../shared";
 import { type Key, useText } from "../strings";
 
 const CHECKED = "update_checked"; // when, in localStorage
@@ -95,6 +95,16 @@ function Updates() {
   const [checked, setChecked] = useState(() => localStorage.getItem(CHECKED));
   const [download, setDownload] = useState<DownloadState>({ status: "idle", progress: 0 });
   useEffect(() => window.taarib.onUpdateProgress(setDownload), []);
+  // What the background check found is shown as if the user had asked.
+  useEffect(() => {
+    const show = (notice: UpdateNotice | null) => {
+      if (!notice) return;
+      setResult({ status: "available", release: notice.release });
+      setChecked((last) => (last && last > notice.at ? last : notice.at));
+    };
+    void window.taarib.updateNotice().then(show);
+    return window.taarib.onUpdateNotice(show);
+  }, []);
 
   async function check() {
     setChecking(true);

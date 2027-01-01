@@ -26,7 +26,7 @@ class MachineProvider(Provider):
     async def translate(self, text: str) -> str:
         """English to Arabic, keeping ⟦n⟧ markers where it can."""
 
-    async def complete(self, system, user, schema, model, effort):
+    async def complete(self, system, user, schema, model, effort, live=False):
         payload = json.loads(user)
         terms = {t["term"].casefold(): t["arabic"] for t in payload.get("glossary", [])}
         gate = asyncio.Semaphore(self.parallel)

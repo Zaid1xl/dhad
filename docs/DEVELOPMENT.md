@@ -15,7 +15,9 @@ Running the new installer over the old version updates it and keeps all data.
 
 ### Let people update from inside the app
 
-"About" has a "Check for updates" button. It asks GitHub for the newest release, and downloads its installer.
+The app asks GitHub for the newest release about 5 seconds after it starts and every 6 hours, unless that is turned
+off in Settings. A newer one shows a banner and a dot on "About", where its installer can be downloaded. A failed
+automatic check says nothing. "Check for updates" on the same page asks at once.
 
 1. The repository is `GITHUB_REPO` in `app/app-links.ts`. It must be public. A fork that publishes its own versions
    should change it.
@@ -30,7 +32,7 @@ Running the new installer over the old version updates it and keeps all data.
    shows it left to right. Put English words in backticks, and never attach `و` to them.
    Put `أو` between English words in a row: with only commas between them, browsers reverse their order.
 
-A release without an attached installer opens its page in the browser instead. The app only checks when asked. It
+A release without an attached installer opens its page in the browser instead. The app
 downloads only from the same repository, and compares the file with the size and SHA-256 that GitHub reports.
 
 `build:exe` builds the interface, puts Python and every package into `dist/python`
@@ -95,7 +97,8 @@ If Dhad started Ollama, it stops it when it closes. One that was already running
 
 1. Run the game in **windowed or borderless** mode. Nothing can be drawn over exclusive full screen.
    For Xbox, open Remote Play in the Xbox app, or your capture card's preview window.
-2. In "Live translation", choose the window. "Draw box" marks where the subtitles are, and is
+2. In "Live translation", choose the window, and what to translate. "Full screen" labels every English text in the
+   window. "Selected region" reads one box, which is faster. "Draw box" marks where the subtitles are, and is
    remembered for each program. Without one, the lower part of the window is read.
 3. Press "Start", or `Alt+L` in the game.
 
@@ -162,6 +165,7 @@ back the English.
 app/
   app-links.ts  The GitHub repository and developer's name
   main/         Electron main process: window, starts the Python service, relays requests
+    update-watch.ts  Checks for a new version in the background
     updates.ts  Finds, downloads and checks a new version
     about.ts    What the About page can ask the shell to do
     live.ts     Hotkeys, and which overlay is open
@@ -169,7 +173,7 @@ app/
   preload/      The only bridge between the interface and the main process
   renderer/     React interface
     src/pages/  One file per screen
-    src/overlay/  What the overlay windows show: live line, snapshot, region drawing
+    src/overlay/  What the overlay windows show: live line, full screen labels, snapshot, region drawing
     src/strings.ts   All Arabic and English text
 backend/
   taarib/
@@ -187,7 +191,9 @@ backend/
       diff.py       Has the picture changed? Has the text?
       ocr.py        Reads text (RapidOCR, offline), groups it into blocks
       context.py    The last 4 lines
-      session.py    The live loop
+      watch.py      The loop both live modes share
+      session.py    Selected region: one line at a time
+      screen.py     Full screen: a label for each text
       service.py    Start, stop, snapshot, events for the shell
       routes.py     HTTP routes under /api/live
     files/
@@ -228,7 +234,13 @@ electron-builder.yml  Installer settings
   does not discard saved lines.
 - **Live loop.** Only the chosen window is captured, so the overlay never reads itself. The region is
   read when its picture changes, and sent to the engine only when its text changes and has stood still
-  for 0.35 s, so moving backgrounds and typed-out text cost nothing. Live lines always use low effort.
+  for 0.08 s (0.2 s without a final full stop), so moving backgrounds and typed-out text cost nothing. Live lines
+  always use low effort and a short brief.
+- **Only the newest line counts.** A new line cancels the translation of the one before, and a line that left the
+  screen takes its Arabic along. `GET /api/live/timing` tells how long recent lines took.
+- **Full screen.** Only the part that changed is read again. Each text is translated once and then remembered, and
+  numbers in counters are left out. Paid engines get up to 4 texts per request. A scene that moves everywhere is the
+  slow case: reading it takes around 0.4 s.
 - **Conversation memory.** The last 4 translated lines go along as read-only context. A line is cached
   together with the lines before it, because its pronouns may depend on them: replaying a scene is
   free, but the same line after another conversation is translated again. The memory clears when the

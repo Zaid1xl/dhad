@@ -2,7 +2,7 @@
   "name": "dhad",
   "productName": "Dhad",
   "private": true,
-  "version": "1.1.2",
+  "version": "1.2.0",
   "description": "Professional Arabic game localization for Windows",
   "main": "out/main/index.js",
   "scripts": {

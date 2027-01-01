@@ -1,6 +1,7 @@
 import anthropic
 
 from .base import (
+    LIVE_OUTPUT_TOKENS,
     MAX_OUTPUT_TOKENS,
     TIMEOUT_SECONDS,
     Completion,
@@ -44,7 +45,7 @@ class ClaudeProvider(Provider):
             api_key=api_key, base_url=base_url, timeout=TIMEOUT_SECONDS
         )
 
-    async def complete(self, system, user, schema, model, effort):
+    async def complete(self, system, user, schema, model, effort, live=False):
         output: dict = {"format": {"type": "json_schema", "schema": schema}}
         if not model.startswith(_NO_EFFORT):
             output["effort"] = effort
@@ -55,7 +56,7 @@ class ClaudeProvider(Provider):
         with _errors():
             reply = await self.client.beta.messages.create(
                 model=model,
-                max_tokens=MAX_OUTPUT_TOKENS,
+                max_tokens=LIVE_OUTPUT_TOKENS if live else MAX_OUTPUT_TOKENS,
                 # The brief is identical for every chunk of a game, so later chunks read it
                 # from the prompt cache.
                 system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],

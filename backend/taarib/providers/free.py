@@ -23,7 +23,8 @@ _TIMEOUT_SECONDS = 8
 class _TimedRequests:
     """deep-translator sets no timeout, so one lost reply would hold a subtitle for ever."""
 
-    get = staticmethod(functools.partial(requests.get, timeout=_TIMEOUT_SECONDS))
+    # One session keeps its connections open, which saves a handshake for every subtitle.
+    get = staticmethod(functools.partial(requests.Session().get, timeout=_TIMEOUT_SECONDS))
 
 
 google.requests = mymemory.requests = _TimedRequests

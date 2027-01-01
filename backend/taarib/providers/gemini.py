@@ -3,6 +3,7 @@ from google import genai
 from google.genai import errors, types
 
 from .base import (
+    LIVE_OUTPUT_TOKENS,
     MAX_OUTPUT_TOKENS,
     TIMEOUT_SECONDS,
     Completion,
@@ -27,7 +28,7 @@ class GeminiProvider(Provider):
             ),
         )
 
-    async def complete(self, system, user, schema, model, effort):
+    async def complete(self, system, user, schema, model, effort, live=False):
         with _errors():
             reply = await self.client.aio.models.generate_content(
                 model=model,
@@ -36,7 +37,7 @@ class GeminiProvider(Provider):
                     system_instruction=system,
                     response_mime_type="application/json",
                     response_json_schema=schema,
-                    max_output_tokens=MAX_OUTPUT_TOKENS,
+                    max_output_tokens=LIVE_OUTPUT_TOKENS if live else MAX_OUTPUT_TOKENS,
                 ),
             )
         if not reply.candidates:

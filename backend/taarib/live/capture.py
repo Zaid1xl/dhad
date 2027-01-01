@@ -5,13 +5,14 @@ chosen window is captured.
 """
 
 import threading
+import time
 
 import numpy as np
 
 from . import windows
+from .diff import Region
 
-INTERVAL_MS = 100
-Region = tuple[float, float, float, float]  # x, y, width, height as fractions of the picture
+INTERVAL_MS = 50
 WHOLE: Region = (0.0, 0.0, 1.0, 1.0)
 
 
@@ -43,6 +44,7 @@ class Capture:
         self.region = region
         self.closed = False
         self.image: np.ndarray | None = None  # BGR
+        self.at = 0.0  # when it arrived
         self.ready = threading.Event()
 
         def start(**border) -> object:
@@ -82,6 +84,7 @@ class Capture:
         )
         if cut.size:
             self.image = cut.copy()  # the buffer is reused after this call
+            self.at = time.monotonic()
             self.ready.set()
 
     def _closed(self) -> None:

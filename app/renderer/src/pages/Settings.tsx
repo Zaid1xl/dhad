@@ -87,6 +87,15 @@ export function SettingsPage({ settings, setSettings }: PageProps) {
           onChange={(ui_language) => void save({ ui_language })}
           options={[{ value: "ar", label: "العربية" }, { value: "en", label: "English" }]}
         />
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={settings.auto_update}
+            onChange={(e) => void save({ auto_update: e.target.checked })}
+          />
+          {t("auto_update")}
+        </label>
+        <p className="hint"><small>{t("auto_update_hint")}</small></p>
       </div>
 
       {kind === "free" && (

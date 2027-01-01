@@ -29,7 +29,9 @@ DEFAULT_SETTINGS = {
     "calibration": {},
     "ollama_url": "http://127.0.0.1:11434",
     "effort": "medium",
+    "auto_update": True,  # look for a new version in the background
     "live": {
+        "mode": "region",  # or "full": every text in the window
         "game_id": GENERAL_GAME,
         "context": True,
         "font": "IBM Plex Sans Arabic",

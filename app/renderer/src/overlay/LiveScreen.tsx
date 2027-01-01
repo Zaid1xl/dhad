@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef } from "react";
 import { useText } from "../strings";
+import { Labels } from "./Labels";
 import type { ScreenState } from "./main";
 
 const EDGE = 8;
 
-export function LiveScreen({ look, line, busy }: ScreenState) {
+export function LiveScreen({ look, line, labels, labelError, busy }: ScreenState) {
   const { problem } = useText();
   const panel = useRef<HTMLParagraphElement>(null);
 
@@ -50,6 +51,8 @@ export function LiveScreen({ look, line, busy }: ScreenState) {
           {line.error ? problem(line.error) : line.text}
         </p>
       )}
+      {look && <Labels labels={labels} look={look} />}
+      {labelError && <p className="note" dir="auto">{problem(labelError)}</p>}
       {busy && <i className="busy" />}
     </>
   );

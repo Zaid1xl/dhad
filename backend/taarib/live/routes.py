@@ -1,7 +1,7 @@
 """HTTP routes for live mode. The shell also keeps /api/live/events open to follow along."""
 
 import json
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
@@ -27,6 +27,10 @@ class RegionIn(BaseModel):
         if min(width, height) < MIN_SIDE or x + width > 1.001 or y + height > 1.001:
             raise ValueError("the region is empty or outside the window")
         return self
+
+
+class ModeIn(BaseModel):
+    mode: Literal["region", "full"]
 
 
 def live_routes(live: LiveService) -> APIRouter:
@@ -75,6 +79,14 @@ def live_routes(live: LiveService) -> APIRouter:
     @routes.put("/region")
     async def set_region(body: RegionIn):
         return await live.set_region(body.hwnd, body.region)
+
+    @routes.put("/mode")
+    async def set_mode(body: ModeIn):
+        return await live.set_mode(body.mode)
+
+    @routes.get("/timing")
+    async def timing():
+        return live.timing()
 
     @routes.post("/snapshot")
     async def snapshot():

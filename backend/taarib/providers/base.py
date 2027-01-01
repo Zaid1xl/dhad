@@ -6,6 +6,8 @@ from dataclasses import dataclass
 
 TIMEOUT_SECONDS = 180.0
 MAX_OUTPUT_TOKENS = 16000
+# A few lines and, for models that think first, the shortest thinking. Never a runaway answer.
+LIVE_OUTPUT_TOKENS = 2000
 
 
 class ProviderError(Exception):
@@ -35,8 +37,15 @@ class Provider(ABC):
 
     @abstractmethod
     async def complete(
-        self, system: str, user: str, schema: dict, model: str, effort: str
-    ) -> Completion: ...
+        self, system: str, user: str, schema: dict, model: str, effort: str, live: bool = False
+    ) -> Completion:
+        """live: the text is on screen now, so be quick and stay ready for the next one."""
+
+    async def warm_up(self, model: str, system: str) -> None:
+        """Live mode is starting: load what takes long to load. `system` is the brief to come."""
+
+    async def cool_down(self, model: str) -> None:
+        """Live mode has ended."""
 
     @abstractmethod
     async def models(self) -> list[str]:

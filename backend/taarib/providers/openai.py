@@ -1,6 +1,7 @@
 import openai
 
 from .base import (
+    LIVE_OUTPUT_TOKENS,
     MAX_OUTPUT_TOKENS,
     TIMEOUT_SECONDS,
     Completion,
@@ -18,13 +19,13 @@ class OpenAIProvider(Provider):
         self.client = openai.AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=TIMEOUT_SECONDS)
 
     # Effort is not forwarded: only OpenAI's reasoning models accept it, and others reject it.
-    async def complete(self, system, user, schema, model, effort):
+    async def complete(self, system, user, schema, model, effort, live=False):
         with _errors():
             reply = await self.client.responses.create(
                 model=model,
                 instructions=system,
                 input=user,
-                max_output_tokens=MAX_OUTPUT_TOKENS,
+                max_output_tokens=LIVE_OUTPUT_TOKENS if live else MAX_OUTPUT_TOKENS,
                 store=False,
                 text={
                     "format": {

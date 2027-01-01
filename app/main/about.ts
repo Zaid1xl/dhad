@@ -2,12 +2,14 @@ import { join } from "node:path";
 import { app, type BrowserWindow, ipcMain, net, shell } from "electron";
 import { GITHUB_REPO, hasRepo, LINKS, type Link } from "../app-links";
 import type { DownloadState, UpdateCheck } from "../shared";
+import { UpdateWatch } from "./update-watch";
 import { checkForUpdate, downloadInstaller, type Installer } from "./updates";
 
 const PROGRESS_STEP = 0.005; // the page needs no more than 200 updates
 
-/** Links, the data folder and updates. The page names what it wants; every address stays here. */
-export function handleAbout(page: () => BrowserWindow | undefined): void {
+/** Links, the data folder and updates. The page names what it wants; every address stays here.
+ * autoUpdate: the user's setting. Returns the watch, which waits to be started. */
+export function handleAbout(page: () => BrowserWindow | undefined, autoUpdate: () => Promise<boolean>): UpdateWatch {
   let installer: Installer | null = null;
   let ready: string | null = null;
   let running: AbortController | null = null;
@@ -20,7 +22,7 @@ export function handleAbout(page: () => BrowserWindow | undefined): void {
   });
   ipcMain.on("data-folder", () => void shell.openPath(app.getPath("userData")));
 
-  ipcMain.handle("update:check", async (): Promise<UpdateCheck> => {
+  const check = async (): Promise<UpdateCheck> => {
     if (!hasRepo()) return { status: "not_set_up" };
     const found = await checkForUpdate(GITHUB_REPO, __APP_VERSION__, fetch);
     // Only another release replaces the file: not a check without internet, nor one during a download.
@@ -30,7 +32,15 @@ export function handleAbout(page: () => BrowserWindow | undefined): void {
       report({ status: "idle", progress: 0 });
     }
     return found.check;
+  };
+  const watch = new UpdateWatch(check, autoUpdate, (notice) => page()?.webContents.send("update:notice", notice));
+  ipcMain.handle("update:check", async () => {
+    const found = await check();
+    watch.found(found);
+    return found;
   });
+  ipcMain.handle("update:notice", () => watch.current());
+  ipcMain.on("update:later", () => watch.later());
   ipcMain.on("update:download", async () => {
     if (running) return;
     if (!installer) return void shell.openExternal(`https://github.com/${GITHUB_REPO}/releases/latest`);
@@ -58,5 +68,9 @@ export function handleAbout(page: () => BrowserWindow | undefined): void {
     if (ready && !(await shell.openPath(ready))) app.quit();
     else report({ status: "failed", progress: 0 });
   });
-  app.on("will-quit", () => running?.abort());
+  app.on("will-quit", () => {
+    watch.stop();
+    running?.abort();
+  });
+  return watch;
 }

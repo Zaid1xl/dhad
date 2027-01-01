@@ -20,7 +20,7 @@ type Event =
   | ({ type: "state" } & Omit<LiveState, "taken">)
   | { type: "place"; rect: Rect | null; visible: boolean }
   | { type: "ping" }
-  | Extract<OverlayMessage, { type: "line" | "clear" | "busy" }>;
+  | Extract<OverlayMessage, { type: "line" | "labels" | "clear" | "busy" }>;
 type Picture = { hwnd: number; rect: Rect; region: Rect; image: string };
 type Snapshot = { rect: Rect; blocks: Block[] };
 
@@ -37,7 +37,7 @@ const problemOf = (reply: Reply): ProblemInfo | null => {
 export class Live {
   private settings?: Settings;
   private state: Omit<LiveState, "taken"> = {
-    running: false, paused: false, window: null, region: null, context: [], problem: null,
+    running: false, paused: false, window: null, region: null, mode: "region", context: [], problem: null,
   };
   private taken: Hotkey[] = [];
   private readonly bound = new Map<string, Hotkey | "close">();

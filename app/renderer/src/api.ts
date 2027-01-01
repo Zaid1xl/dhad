@@ -19,6 +19,8 @@ export interface Settings {
   ollama_url: string;
   free_email: string;
   effort: Effort;
+  /** Look for a new version in the background. */
+  auto_update: boolean;
   /** Dollars per million tokens, [input, output], for models without a known price. */
   prices: Record<string, [number, number]>;
   live: LiveSettings;

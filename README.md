@@ -29,6 +29,7 @@ Play your games in Arabic: live on-screen translation, and a patcher for the gam
 ### المزايا
 
 - **ترجمة مباشرة على الشاشة:** اختر نافذة اللعبة، فتظهر الترجمة العربية فوق الحوار أثناء اللعب.
+- **وضع كامل الشاشة:** يترجم كل نص إنجليزي في نافذة اللعبة باستمرار، ويضع كل ترجمة فوق نصها. للحوارات السريعة اختر "منطقة محددة".
 - **لقطة كاملة بضغطة `Alt+T`:** تترجم كل ما على الشاشة، مثل القوائم والمهارات والرسائل.
 - **ترجمة ملفات اللعبة:** تترجم ملفات النصوص (<span dir="ltr">`JSON`</span>، <span dir="ltr">`CSV`</span>، <span dir="ltr">`XML`</span>، <span dir="ltr">`INI`</span>، <span dir="ltr">`PO`</span>، <span dir="ltr">`SRT`</span>، وغيرها)، وتراجعها جنبًا إلى جنب، ثم تثبّتها. تُحفظ نسخة أصلية من كل ملف قبل تغييره، ويمكنك استعادتها متى شئت.
 - **إصلاح الخطوط:** يستبدل خطوط اللعبة التي لا تدعم العربية، ويصلح الحروف المقطّعة والمعكوسة في المحركات القديمة.
@@ -57,7 +58,7 @@ Play your games in Arabic: live on-screen translation, and a patcher for the gam
 
 > ⚠️ **قد تظهر رسالة `Windows protected your PC`.** سببها أن المُثبّت غير موقّع رقميًا بعد. اضغط `More info` (مزيد من المعلومات)، ثم `Run anyway` (تشغيل على أي حال). حمّل البرنامج من هذه الصفحة فقط.
 
-**التحديثات:** من صفحة "حول" اضغط "التحقق من التحديثات".
+**التحديثات:** يخبرك ضاد عند صدور إصدار جديد، ولا يُحمّل شيئًا حتى تختار ذلك. يمكنك إيقاف التحقق التلقائي من الإعدادات.
 
 ### قبل أن تبدأ
 
@@ -84,6 +85,8 @@ with no account and no key.
 ### Features
 
 - **Live screen translation.** Choose the game's window, and Arabic subtitles appear over the dialogue as you play.
+- **Full Screen mode.** Keeps translating all English text in the game window, each label over its own text. For fast
+  dialogue, choose Selected region.
 - **Snapshot with `Alt+T`.** Translates everything on screen at once: menus, skills, letters.
 - **Game file patcher.** Translates text files (JSON, CSV, XML, INI, PO, SRT and more), lets you review them side by
   side, and installs them. Every original is backed up first and can be restored.
@@ -111,7 +114,8 @@ with no account and no key.
 > **Windows may show "Windows protected your PC"**, because the installer is not digitally signed yet. Choose
 > **More info**, then **Run anyway**. Only download Dhad from this page.
 
-**Updates:** open "About" and press "Check for updates".
+**Updates:** Dhad tells you when a new version is out, and downloads nothing until you choose to. The automatic check
+can be turned off in Settings.
 
 ### Good to know
 

@@ -35,6 +35,7 @@ nav { display: flex; flex-direction: column; gap: 4px; padding: 0 12px 16px; bac
 .brand strong { display: block; font-size: 28px; line-height: 1.25; }
 .brand small { display: block; font-size: 13px; line-height: 1.4; }
 nav button { display: flex; align-items: center; gap: 12px; min-height: 46px; background: none; border-color: transparent; color: var(--soft); font-weight: 500; text-align: start; }
+nav .dot { margin-inline-start: auto; width: 9px; height: 9px; border-radius: 50%; background: var(--sand); }
 nav button:hover:enabled { background: var(--card); border-color: transparent; color: var(--ink); }
 nav button[aria-current], nav button[aria-current]:hover:enabled { background: var(--raised); border-color: var(--line); color: var(--sand); font-weight: 700; }
 main { padding: 32px clamp(24px, 4vw, 48px) 64px; border-top: 1px solid var(--line); overflow-y: auto; scrollbar-gutter: stable; scrollbar-color: var(--edge) transparent; }
@@ -143,6 +144,9 @@ details[open] > summary { margin-bottom: 16px; }
 .advanced :is(.pairs, .list) > li { padding-inline: 0; }
 
 .notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 20px; padding: 14px 20px; border: 1px solid var(--sand-deep); border-radius: 6px; background: var(--raised); }
+.notice.small { margin: 0; padding: 10px 14px; font-size: 14px; }
+.update > span { display: flex; align-items: center; gap: 12px; font-weight: 700; }
+.update .actions { margin: 0; }
 .problem { margin: 12px 0; color: var(--bad); }
 .problem small { display: block; overflow-wrap: anywhere; }
 .empty { margin: 24px 0; color: var(--soft); }
@@ -162,6 +166,12 @@ main > .hint { margin: 0 0 20px; }
 }
 .steps .problem { margin: 0; }
 .launch { grid-template-columns: 1fr 1fr; }
+/* The heading of the step says it already. */
+.launch legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.launch .choice { width: 100%; }
+.launch .choice > div { display: grid; margin-top: 0; }
+.choice + .check { margin-top: 20px; }
+.launch .choice label { align-items: start; }
 .launch > li:last-child { grid-column: 1 / -1; grid-template-columns: auto 1fr; align-items: center; gap: 14px 24px; padding: 24px; background: var(--raised); }
 .launch > li:last-child > :is(h2, .problem) { grid-column: 1 / -1; }
 .launch > li:last-child h2::before { background: var(--card); }

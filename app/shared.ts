@@ -9,7 +9,11 @@ export type ProblemInfo = { code: string; message: string };
 export const HOTKEYS = ["toggle", "pause", "force", "snapshot", "region"] as const;
 export type Hotkey = (typeof HOTKEYS)[number];
 
+/** region: the subtitle box. full: every text in the window. */
+export type LiveMode = "region" | "full";
+
 export interface LiveSettings {
+  mode: LiveMode;
   game_id: number;
   context: boolean;
   font: string;
@@ -24,6 +28,7 @@ export interface LiveState {
   paused: boolean;
   window: { hwnd: number; title: string } | null;
   region: Rect | null;
+  mode: LiveMode;
   context: { text: string; arabic: string }[];
   problem: ProblemInfo | null;
   /** Hotkeys Windows refused, usually because another program holds them. */
@@ -41,6 +46,14 @@ export interface Release {
 export type UpdateCheck =
   | { status: "available"; release: Release }
   | { status: "current" | "not_set_up" | "no_release" | "offline" | "limited" | "failed" };
+/** A newer version that was found, by itself or by the user. */
+export interface UpdateNotice {
+  release: Release;
+  /** When it was found. */
+  at: string;
+  /** The user chose Later, so only the dot on About stays. */
+  dismissed: boolean;
+}
 export interface DownloadState {
   status: "idle" | "downloading" | "ready" | "failed";
   progress: number; // 0 to 1
@@ -62,6 +75,9 @@ export interface Bridge {
   openLink(name: Link): void;
   openDataFolder(): void;
   checkUpdate(): Promise<UpdateCheck>;
+  updateNotice(): Promise<UpdateNotice | null>;
+  onUpdateNotice(listener: (notice: UpdateNotice) => void): () => void;
+  updateLater(): void;
   /** Downloads the installer found by the last check, or opens its page if there is none. */
   downloadUpdate(): void;
   cancelUpdate(): void;
@@ -79,6 +95,14 @@ export interface Block {
   back: string;
   ink: string;
 }
+/** A translated text in full screen mode. */
+export interface Label {
+  id: number;
+  text: string;
+  source: string;
+  box: Rect;
+  line_height: number;
+}
 export interface BlockResult {
   text: string;
   status: "translated" | "cached" | "skipped" | "error";
@@ -89,6 +113,7 @@ export interface BlockResult {
 export type OverlayMessage =
   | { type: "look"; look: LiveSettings; language: Language }
   | { type: "line"; text: string; source: string; box: Rect; error: string | null }
+  | { type: "labels"; labels: Label[]; error: string | null }
   | { type: "clear" }
   | { type: "busy"; on: boolean }
   | { type: "region"; image: string; region: Rect }
