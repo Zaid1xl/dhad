@@ -54,7 +54,7 @@ export function FontsTab({ project, busy, act }: TabProps) {
       {fonts?.length === 0 && (
         <div className="empty">
           <p>{t("fonts_none")}</p>
-          <p>{t("fonts_none_hint")}</p>
+          <p>{t(project.files.some((f) => f.path.includes("|")) ? "pak_fonts_none_hint" : "fonts_none_hint")}</p>
         </div>
       )}
       {fonts && fonts.length > 0 && (

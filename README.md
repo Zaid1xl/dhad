@@ -33,7 +33,7 @@ Play your games in Arabic: live on-screen translation, and a patcher for the gam
 - **وضع كامل الشاشة:** يترجم كل نص إنجليزي في نافذة اللعبة باستمرار، ويضع كل ترجمة فوق نصها. للحوارات السريعة اختر "منطقة محددة".
 - **لقطة كاملة بضغطة `Alt+T`:** تترجم كل ما على الشاشة، مثل القوائم والمهارات والرسائل.
 - **ترجمة ملفات اللعبة** (`Game File Localization`)**:** تترجم ملفات النصوص (<span dir="ltr">`JSON`</span>، <span dir="ltr">`CSV`</span>، <span dir="ltr">`XML`</span>، <span dir="ltr">`INI`</span>، <span dir="ltr">`PO`</span>، <span dir="ltr">`SRT`</span>، <span dir="ltr">`TXT`</span>، وغيرها)، وتراجعها جنبًا إلى جنب، ثم تثبّتها. تُحفظ نسخة أصلية من كل ملف قبل تغييره، ويمكنك استعادتها متى شئت.
-- **ألعاب `Unreal Engine`:** يقرأ ضاد ملفات <span dir="ltr">`.locres`</span> حتى داخل أرشيف <span dir="ltr">`.pak`</span>، ويضيف الترجمة في ملف <span dir="ltr">`_P.pak`</span> منفصل دون المساس بملفات اللعبة الأصلية. لا تحتاج إلى أي أداة أخرى.
+- **ألعاب `Unreal Engine`:** يقرأ ضاد ملفات <span dir="ltr">`.locres`</span> حتى داخل أرشيف <span dir="ltr">`.pak`</span>، ويضيف الترجمة في ملف <span dir="ltr">`_P.pak`</span> منفصل دون المساس بملفات اللعبة الأصلية. ويضيف الحروف العربية تلقائيًا إلى خطوط اللعبة التي تفتقر إليها. لا تحتاج إلى أي أداة أخرى.
 - **وصل الحروف واتجاه النص** (`Arabic Reshaping & BiDi/RTL`)**:** يصل الحروف المقطّعة ويصحح النص المعكوس في المحركات القديمة التي لا تدعم العربية.
 - **مصحح الخطوط** (`Font Patcher`)**:** يستبدل خطوط اللعبة التي تفتقر إلى الحروف العربية، سواء كانت ملفات مستقلة أو داخل ملفات ألعاب `Unity`، بما فيها خطوط `TextMeshPro`. تُحفظ نسخة من كل ملف قبل تغييره.
 - **تصدير ملف `ZIP`:** شارك التعريب مع أصدقائك في ملف واحد.
@@ -106,7 +106,8 @@ with no account and no key.
 - **Game file patcher.** Translates text files (JSON, XML, CSV, INI, PO, SRT, TXT and more), lets you review them side by
   side, and installs them. Every original is backed up first and can be restored.
 - **Unreal Engine support.** Reads `.locres` text, also inside `.pak` archives, and adds the Arabic as a separate
-  `_P.pak` patch. The game's own archives are never changed, and no other tool is needed.
+  `_P.pak` patch. The game's own archives are never changed, and no other tool is needed. Fonts
+  of the game without Arabic letters get them automatically.
 - **Arabic reshaping and BiDi/RTL support.** Joins disconnected letters and corrects reversed text in older engines
   that cannot display Arabic.
 - **Font patcher.** Replaces the game's fonts that have no Arabic letters, as separate files or inside the files of

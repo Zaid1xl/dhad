@@ -36,6 +36,8 @@ export interface Project {
   has_key: boolean; // for encrypted Unreal archives
   files: GameFile[];
   installed: Installed[];
+  /** Fonts in Unreal archives that got Arabic letters when the translation was installed, or could not. */
+  pak_fonts: { added: string[]; failed: string[] };
   backups: string;
 }
 export interface Found {

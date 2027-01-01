@@ -5,11 +5,11 @@ import json
 import re
 from pathlib import Path
 
-from .. import ui_terms
+from .. import quality, ui_terms
 from ..protect import TagError, check, compile_patterns, protect, restore
 from ..providers.base import ProviderError
 from ..store import Store
-from ..translator import Line
+from ..translator import Line, stays
 from . import fonts, formats, scan, shaping
 from .estimate import _answer, estimate, fresh_jobs
 from .export import write_zip
@@ -18,6 +18,7 @@ from .records import Records
 from .text import FileError
 from .unity import embedded, peek
 from .unity import search as unity
+from .unreal import fonts as pak_fonts
 from .unreal import game as unreal
 from .workspace import Workspace, sha
 
@@ -104,6 +105,7 @@ class FileService:
             "exists": exists,
             "files": files,
             "installed": [p for p in installed if p["state"] != "none"],
+            "pak_fonts": _pak_fonts(patches),
             "backups": str(space.backups),
         }
 
@@ -134,19 +136,27 @@ class FileService:
             return "missing"
         patch = patches.get(target := unreal.patch_for(archive))
         revision = _held(patch).get(file["path"])
+        complete = patch and "fonts" in json.loads(patch["detail"])  # patches of older versions are not
         if revision is None or self._state(space, project_id, target, patches) != "applied":
             return "none"
-        return "applied" if revision == file["revision"] else "outdated"
+        whole = all(
+            self._state(space, project_id, path, patches) == "applied"
+            for path in unreal.added(target, space.live(archive))
+        )
+        return "applied" if whole and complete and revision == file["revision"] else "outdated"
 
     async def settle_labels(self, project_id: int) -> None:
-        """Menu labels from before Dhad knew them get the usual Arabic, once after each start. Those that
-        someone changed by hand stay."""
+        """Menu labels from before Dhad knew them get the usual Arabic, and compass directions the original
+        back, once after each start. Those that someone changed by hand stay."""
         if project_id in self._settled or (self._task and not self._task.done()):
             return
         self._settled.add(project_id)
         game = self._store.game(self._project(project_id)["game_id"])
         pattern, glossary = compile_patterns(game["tag_patterns"]), self._store.glossary(game["id"])
         for row in self._records.short_answers(project_id):
+            if quality.compass(row["source"]) and stays(row["source"], row["source"], glossary):
+                self._records.set_string(row, "", "excluded", None)
+                continue
             text = protect(row["source"], pattern)
             label = None if row["speaker"] else ui_terms.label(text.text, text.tokens, glossary)
             if label is not None and restore(label, text) != row["target"]:
@@ -429,7 +439,8 @@ class FileService:
         loose, packed = _sorted_out(ready)
         for target, held in packed.items():
             try:
-                self._put_pak(space, project, target, held, {r["path"] for r in results})
+                extra = await self._pak_fonts(space, project, target)
+                self._put_pak(space, project, target, held, {r["path"] for r in results}, *extra)
                 results += [{"path": path, "error": None} for path in held]
             except FileError as error:
                 results += [_failure(path, error) for path in held]
@@ -470,11 +481,23 @@ class FileService:
                 self._records.save_patch(patches[path])
             raise
 
-    def _put_pak(self, space: Workspace, project: dict, target: str, held: dict, failed: set[str]) -> None:
-        """Adds an archive of Dhad's own beside the game's, which stay as they are."""
+    async def _pak_fonts(self, space: Workspace, project: dict, target: str) -> tuple[dict[str, bytes], list[str]]:
+        folder = space.live(target).parent.parent
+        args = (folder, project["aes_key"], bool(project["legacy"]))
+        return await asyncio.to_thread(pak_fonts.arabic, *args)
+
+    def _put_pak(
+        self, space: Workspace, project: dict, target: str, held: dict, failed: set[str],
+        letters: dict[str, bytes], without: list[str],
+    ) -> None:  # fmt: skip
+        """Adds an archive of Dhad's own beside the game's, which stay as they are. `letters` are fonts
+        that got Arabic letters, and `without` the ones that could not."""
         project_id = project["id"]
-        if self._state(space, project_id, target, self._records.patches(project_id)) == "changed":
-            raise FileError("pak_changed", target)
+        archive = space.live(unreal.split(next(iter(held)))[0])
+        beside = unreal.added(target, archive)
+        for path in (target, *beside):
+            if self._state(space, project_id, path, self._records.patches(project_id)) == "changed":
+                raise FileError("pak_changed", path)
         patch = self._records.patches(project_id).get(target)  # gone if the file is
         revisions = {path: file["revision"] for path, (_, file) in held.items()}
         contents = {unreal.split(path)[1]: data for path, (data, _) in held.items()}
@@ -482,12 +505,19 @@ class FileService:
             inner = unreal.split(path)[1]
             contents[inner] = unreal.read(space.live(target), inner, "")
             revisions[path] = _held(patch)[path]
-        archive = space.live(unreal.split(next(iter(held)))[0])
-        data = unreal.pack(archive, project["aes_key"], contents)
+        data = unreal.pack(archive, project["aes_key"], {**letters, **contents})
         folder = json.loads(patch["detail"])["folder"] if patch else not space.live(target).parent.exists()
-        detail = json.dumps({"files": revisions, "folder": folder})
-        if patch or space.live(target).exists():  # such as a friend's copy, which is backed up
-            self._put(space, project_id, target, data, "pak", detail)
+        for path, content in beside.items():
+            self._add(space, project_id, path, content, {"files": {}, "folder": folder})
+        self._add(space, project_id, target, data, {
+            "files": revisions, "folder": folder, "fonts": {"added": sorted(letters), "failed": sorted(without)},
+        })  # fmt: skip
+
+    def _add(self, space: Workspace, project_id: int, target: str, data: bytes, about: dict) -> None:
+        """Writes a file that the game itself does not have."""
+        detail = json.dumps(about)
+        if target in self._records.patches(project_id) or space.live(target).exists():
+            self._put(space, project_id, target, data, "pak", detail)  # backs up a friend's copy
             return
         self._records.save_patch(
             {"project_id": project_id, "path": target, "kind": "pak", "detail": detail,
@@ -645,13 +675,16 @@ class FileService:
         done, total = sum(f["done"] for f in files), sum(f["strings"] for f in files)
         loose, packed = _sorted_out(ready)
         texts = {path: data for path, (data, _) in loose.items()}
-        added = {}
+        added, left_out = {}, 0
         for path, held in packed.items():
+            # The game's own fonts are not ours to pass on, not even with more letters.
+            left_out += len((await self._pak_fonts(space, project, path))[0])
             archive = space.live(unreal.split(next(iter(held)))[0])
             contents = {unreal.split(p)[1]: data for p, (data, _) in held.items()}
             added[path] = await asyncio.to_thread(unreal.pack, archive, project["aes_key"], contents)
+            added |= unreal.added(path, archive)
         await asyncio.to_thread(write_zip, goal, project["name"], texts, replaced, done, total, added)
-        return {"path": str(goal), "files": len(ready), "fonts": len(replaced)}
+        return {"path": str(goal), "files": len(ready), "fonts": len(replaced), "left_out": left_out}
 
 
 def _line(row: dict) -> Line:
@@ -661,6 +694,16 @@ def _line(row: dict) -> Line:
 def _held(patch: dict | None) -> dict[str, int]:
     """What an added archive holds: {path: revision of its translation}"""
     return json.loads(patch["detail"])["files"] if patch and patch["kind"] == "pak" else {}
+
+
+def _pak_fonts(patches: dict[str, dict]) -> dict[str, list[str]]:
+    """Names of the fonts in Unreal archives that got Arabic letters, and of those that could not."""
+    found = {"added": [], "failed": []}
+    for patch in patches.values():
+        if patch["kind"] == "pak":
+            for kind, paths in json.loads(patch["detail"]).get("fonts", {}).items():
+                found[kind] += [Path(path).stem for path in paths]
+    return found
 
 
 def _fonts_in(patch: dict | None) -> dict[str, str]:

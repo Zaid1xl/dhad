@@ -44,7 +44,7 @@ export function InstallTab({ project, busy, act }: TabProps) {
   const { t, n } = useText();
   const [results, setResults] = useState<FileResult[]>([]);
   const [last, setLast] = useState<"install_ok" | "restore_ok">("install_ok");
-  const [zip, setZip] = useState<string | null>(null);
+  const [zip, setZip] = useState<{ path: string; left_out: number } | null>(null);
   const [fonts, setFonts] = useState<FontFile[] | null>(null);
   const path = `/files/projects/${project.id}`;
   useEffect(() => {
@@ -60,6 +60,7 @@ export function InstallTab({ project, busy, act }: TabProps) {
   const changed = installed.some((f) => f.state === "changed");
   const outdated = project.files.some((f) => f.state === "outdated");
   const hasFont = installed.some((f) => f.kind === "font" || f.kind === "unity");
+  const inPaks = project.files.some((f) => f.path.includes("|"));
   const embedded = fonts?.some((f) => f.kind !== "file");
 
   const run = (action: () => Promise<FileResult[]>, success: "install_ok" | "restore_ok") =>
@@ -99,7 +100,13 @@ export function InstallTab({ project, busy, act }: TabProps) {
               <p>{t("fonts_lacking_hint")}</p>
             </div>
           )}
-          {fonts?.length === 0 && (
+          {project.pak_fonts.added.length > 0 && (
+            <small>{t("pak_fonts_added", { names: project.pak_fonts.added.join(", ") })}</small>
+          )}
+          {project.pak_fonts.failed.length > 0 && (
+            <p className="notice small">{t("pak_fonts_failed", { names: project.pak_fonts.failed.join(", ") })}</p>
+          )}
+          {fonts?.length === 0 && !inPaks && (
             <div className="notice stacked small">
               <strong>{t("fonts_packed")}</strong>
               <p>{t("fonts_packed_hint")}</p>
@@ -152,7 +159,7 @@ export function InstallTab({ project, busy, act }: TabProps) {
               void act(async () => {
                 const target = await window.taarib.saveZip(`${project.name} - Arabic`);
                 if (!target) return;
-                setZip((await api<{ path: string }>("POST", `${path}/export`, { path: target })).path);
+                setZip(await api<{ path: string; left_out: number }>("POST", `${path}/export`, { path: target }));
               })
             }
           >
@@ -162,9 +169,10 @@ export function InstallTab({ project, busy, act }: TabProps) {
           {zip && (
             <p role="status" className="status cached">
               {t("export_ok")}{" "}
-              <button type="button" className="quiet" onClick={() => window.taarib.reveal(zip)}>{t("show_file")}</button>
+              <button type="button" className="quiet" onClick={() => window.taarib.reveal(zip.path)}>{t("show_file")}</button>
             </p>
           )}
+          {zip !== null && zip.left_out > 0 && <small>{t("export_left_out")}</small>}
         </li>
       </ol>
 

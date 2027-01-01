@@ -135,7 +135,7 @@ def test_texts_that_say_something_are_not_garbled(text):
     ("Exit to menu", "العودة للقائمة الرئيسية"), ("Quit to Desktop", "الخروج إلى سطح المكتب"),
     ("Credits", "طاقم العمل"), ("Play", "لعب"), ("Load Game", "تحميل لعبة"), ("Save game", "حفظ اللعبة"),
     ("Settings", "الإعدادات"), ("Options", "الإعدادات"), ("Video", "الرسوميات"), ("Sound", "الصوت"),
-    ("Read more...", "اقرأ المزيد..."), ("Read more…", "اقرأ المزيد…"), ("Single-player", "لعب فردي"),
+    ("Read more...", "اقرأ المزيد..."), ("Read more…", "اقرأ المزيد…"), ("Single-player", "اللعب الفردي"),
     ("Are you sure?", "هل أنت متأكد؟"), ("Language:", "اللغة:"), ("<b>Reset</b>", "<b>إعادة ضبط</b>"),
     ("On", "تشغيل"), ("OFF", "إيقاف"), ("Yes", "نعم"), ("No", "لا"), ("Pause", "إيقاف مؤقت"),
 ])  # fmt: skip
@@ -143,6 +143,53 @@ def test_menu_labels_need_no_engine(api, fake, text, arabic):  # noqa: F811
     [line] = run(api, text)
     assert line["text"] == arabic and line["status"] == "translated" and fake.requests == []
     assert run(api, text)[0]["status"] == "cached"
+
+
+@pytest.mark.parametrize("arabic, names", [
+    ("اللعب الفردي", ["Singleplayer", "Single Player", "Play Singleplayer", "Play Single Player"]),
+    ("لعبة فردية جديدة", ["New Singleplayer Game", "New Single Player Game"]),
+    ("الأثاث والديكور", ["Furniture&Decor", "Furniture & Decor", "FURNITURE&DÉCOR", "Furniture and Décor"]),
+    ("حفظ وخروج", ["Save & Quit", "Save&Quit", "Save and Exit"]), ("الزراعة", ["Farming"]),
+    ("فتحة دخول", ["Hatch"]), ("حوض القمر", ["Moonpool", "Moon Pool"]), ("فواصل داخلية", ["Divisional"]),
+    ("ركن", ["Nook"]), ("عناصر أساسية", ["Standard Elements"]),
+])  # fmt: skip
+def test_spellings_of_one_label(arabic, names):
+    assert {ui_terms.label(name) for name in names} == {arabic}
+
+
+@pytest.mark.parametrize("text, sent", [
+    ("Tools&Equipment", "Tools & Equipment"), ("Q&A", "Q&A"), ("R&D lab", "R&D lab"), ("AT&T", "AT&T"),
+    ("Tools&amp;Equipment", "Tools&amp;Equipment"), ("Tools & Equipment", "Tools & Equipment"),
+])  # fmt: skip
+def test_words_around_an_ampersand_are_sent_apart(api, fake, text, sent):  # noqa: F811
+    run(api, text)
+    assert fake.requests[0]["lines"][0]["text"] == sent
+
+
+def test_half_translated_words_are_rejected():
+    assert quality.foreign("مفروشات وdécor", ["Furniture & Decor"]) == ["décor"]
+    assert quality.foreign("مفروشات وDECOR", ["Furniture & Decor"]) == ["DECOR"]
+    assert quality.foreign("جهاز الPDA وNoA", ["PDAs of NoA"]) == []
+    assert quality.foreign("جهاز noa", ["NoA"]) == []  # on its own it is only another way to write it
+
+
+# Compass
+
+
+@pytest.mark.parametrize("text", ["N", "NE", "E", "SE", "S", "SW", "W", "NW", " N "])
+def test_compass_directions_stay(api, fake, text):  # noqa: F811
+    [line] = run(api, text)
+    assert line["status"] == "skipped" and line["text"] == text and fake.requests == []
+
+
+@pytest.mark.parametrize("text", ["North", "No", "New", "ne", "WE", "Sw"])
+def test_other_short_texts_are_no_directions(text):
+    assert not quality.compass(text)
+
+
+def test_own_word_for_a_direction(api, fake):  # noqa: F811
+    api.post("/api/games/1/glossary", json={"source": "N", "target": "ش"})
+    assert run(api, "N", "S")[1]["status"] == "skipped" and len(fake.requests) == 1
 
 
 @pytest.mark.parametrize("text", ["Quit {0}", "Play the tape", "No way", "Save yourself", "Back off", "Exit Base"])

@@ -321,7 +321,7 @@ def _lz4(data: bytes, size: int) -> bytes:
 def version_for(pak: Pak) -> int:
     """A version that the engine which made `pak` can read, and that this module writes."""
     if pak.version >= 11:
-        return 11  # version 12 reads it too, and hashes names in a way of its own
+        return pak.version
     if pak.version >= 8:
         return 8 if pak.wide_method else 7
     if pak.version < 3:
@@ -344,7 +344,7 @@ def build(files: dict[str, bytes], version: int) -> bytes:
         index += b"".join(string(name) + entry for name, (_, _, entry) in listed.items())
         out += index
     else:
-        index = _new_index(listed, start, out)
+        index = _new_index(listed, start, out, version)
     footer = struct.pack("<IIQQ", MAGIC, version, start, len(index)) + hashlib.sha1(index).digest()
     if version >= 4:
         footer = b"\0" + footer
@@ -355,8 +355,8 @@ def build(files: dict[str, bytes], version: int) -> bytes:
     return bytes(out + footer)
 
 
-def _new_index(listed: dict, start: int, out: bytearray) -> bytes:
-    """The index of version 11, appended to `out` with its two lookup tables."""
+def _new_index(listed: dict, start: int, out: bytearray, version: int) -> bytes:
+    """The index of versions 11 and 12, appended to `out` with its two lookup tables."""
     encoded, places, seed = bytearray(), {}, zlib.crc32("".join(listed).encode())
     for name, (offset, size, _) in listed.items():
         places[name] = len(encoded)
@@ -378,7 +378,7 @@ def _new_index(listed: dict, start: int, out: bytearray) -> bytes:
     names = struct.pack("<I", len(folders))
     for folder, held in folders.items():
         names += string(folder) + struct.pack("<I", len(held))
-        names += b"".join(string(file) + struct.pack("<i", place) for file, place in held.items())
+        names += b"".join(_file_name(file, version) + struct.pack("<i", place) for file, place in held.items())
 
     def index(hashes_at: int, names_at: int) -> bytes:
         return (
@@ -394,6 +394,14 @@ def _new_index(listed: dict, start: int, out: bytearray) -> bytes:
     data = index(after, after + len(hashes))
     out += data + hashes + names
     return data
+
+
+def _file_name(name: str, version: int) -> bytes:
+    """Since version 12 files, but not folders, are named in UTF-8 without a closing zero."""
+    if version < 12:
+        return string(name)
+    data = name.encode()
+    return struct.pack("<i", len(data)) + data
 
 
 def path_hash(name: str, seed: int) -> int:

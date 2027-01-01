@@ -106,6 +106,13 @@ def chunks_of(jobs: list[Job]) -> list[list[Job]]:
     return chunks
 
 
+def stays(text: str, protected: str, glossary: list[dict]) -> bool:
+    """Whether a text is the same in Arabic. The user's own word for a compass direction goes first."""
+    if quality.compass(text):
+        return all(t["source"].casefold() != text.strip().casefold() for t in glossary)
+    return quality.technical(text) or quality.garbled(protected)
+
+
 def plan(
     store: Store, engine: str, model: str, game: dict, style: str, lines: list[Line], history=None
 ) -> list[Job | None]:
@@ -116,7 +123,7 @@ def plan(
     planned: list[Job | None] = []
     for slot, line in enumerate(lines):
         protected = protect(line.text, pattern)
-        if not protected.translatable or quality.technical(line.text) or quality.garbled(protected.text):
+        if not protected.translatable or stays(line.text, protected.text, glossary):
             planned.append(None)
             continue
         terms = [t for t in glossary if _mentions(t["source"], f"{line.speaker}\n{line.text}")]
@@ -157,7 +164,9 @@ def refresh_labels(store: Store) -> int:
 def request_for(chunk: list[Job], history: list[dict] | None = None) -> str:
     request, terms = [], {}
     for number, job in enumerate(chunk):
-        entry: dict = {"id": number, "text": job.protected.text}
+        # Engines take "Furniture&Decor" for one word and leave half of it in English. Not "&amp;".
+        text = re.sub(r"(?<=[^\W\d_]{2})&(?=[^\W\d_]{2,}(?![\w;]))", " & ", job.protected.text)
+        entry: dict = {"id": number, "text": text}
         if job.protected.tokens:
             entry["markers"] = {f"⟦{n}⟧": t for n, t in enumerate(job.protected.tokens)}
         if job.line.speaker:

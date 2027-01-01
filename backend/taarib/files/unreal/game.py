@@ -8,6 +8,7 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
 from ..text import FileError
+from .iostore import beside
 from .pak import Pak, PakError, build, parse_key, version_for
 
 SEPARATOR = "|"
@@ -90,6 +91,11 @@ def pack(archive: Path, key: str, files: dict[str, bytes]) -> bytes:
         return build(files, version_for(open_pak(archive, key)))
     except PakError as error:
         raise _problem(error)
+
+
+def added(target: str, archive: Path) -> dict[str, bytes]:
+    """Files that go with the patch at `target`, for the game to accept it: {path: content}"""
+    return {str(PurePosixPath(target).with_suffix(end)): data for end, data in beside(archive).items()}
 
 
 def order(path: str) -> tuple:

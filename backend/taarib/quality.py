@@ -32,6 +32,16 @@ def technical(text: str) -> bool:
     return _TECHNICAL.fullmatch(text.strip()) is not None
 
 
+# On a compass, next to each other. In Arabic they would be single letters that no one reads as directions,
+# and many games draw them one by one.
+_COMPASS = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"}
+
+
+def compass(text: str) -> bool:
+    """N, SW: a direction as a compass shows it, which stays as it is."""
+    return text.strip() in _COMPASS
+
+
 # Words that even a broken message has, if it says anything.
 _COMMON = set(
     "the and you your for are not with this that have has was were from they will can all but what who "
@@ -73,8 +83,16 @@ def foreign(text: str, allowed: list[str]) -> list[str]:
     Chinese. Words that `allowed` has are fine: names, abbreviations, units and symbols."""
     known = {_plain(word) for part in allowed for word in _LETTERS.findall(part)}
     known |= {word.removesuffix("s") for word in known if len(word) > 2}  # PDAs, and PDA
-    found = dict.fromkeys(_NOT_ARABIC.findall(_MARKERS.sub(" ", text)))
-    return [letters for letters in found if _plain(letters) not in known]
+    spelled = {word for part in allowed for word in _LETTERS.findall(part)}
+    spelled |= {word.removesuffix("s") for word in spelled}
+    plain = _MARKERS.sub(" ", text)
+    found = {}
+    for match in _NOT_ARABIC.finditer(plain):
+        # "الـPDA" keeps a name as it was. "وdécor" for "Decor" is a word that was only half translated.
+        joined = match.start() > 0 and _ARABIC_LETTER.match(plain[match.start() - 1])
+        if _plain(match[0]) not in known or (joined and match[0] not in spelled):
+            found[match[0]] = None
+    return list(found)
 
 
 def untranslated(source: str, text: str) -> bool:

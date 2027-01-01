@@ -32,10 +32,10 @@ class Reader:
         return number
 
     def string(self) -> str:
-        """Positive length: bytes. Negative: UTF-16. Both count the closing zero."""
+        """Positive length: bytes. Negative: UTF-16. Both count the closing zero, where there is one."""
         length = self.one("i")
         if length >= 0:
-            data = self.take(length)[:-1]
+            data = self.take(length).removesuffix(b"\0")  # version 12 archives leave it out
             try:
                 return data.decode()  # Unreal 5 lists names in archives as UTF-8
             except UnicodeDecodeError:

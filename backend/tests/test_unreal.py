@@ -1,6 +1,7 @@
 """Unreal games: .locres files, archives in every layout, and the patch that is added beside them."""
 
 import hashlib
+import io
 import json
 import sqlite3
 import struct
@@ -11,13 +12,17 @@ import zlib
 
 import pytest
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from fontTools import subset
+from fontTools.ttLib import TTFont
 from test_files import add, batch, ok, post, rows
 from test_translate import api, fake  # noqa: F401  (fixtures)
 
+from taarib.files import fonts
 from taarib.files.scan import close_text, open_text, scan
 from taarib.files.text import FileError
 from taarib.files.unreal import game as unreal
-from taarib.files.unreal import locres, pak
+from taarib.files.unreal import fonts as pak_fonts
+from taarib.files.unreal import iostore, locres, pak
 from taarib.files.unreal.binary import string
 from taarib.store import Store
 
@@ -140,9 +145,9 @@ def test_damaged_locres_is_refused(version):
 # Archives
 
 
-@pytest.mark.parametrize("version", [3, 4, 5, 6, 7, 8, 11])
+@pytest.mark.parametrize("version", [3, 4, 5, 6, 7, 8, 11, 12])
 def test_written_archive_reads_back(tmp_path, version):
-    files = {INNER: table(LINES), "Diver/Config/a.ini": b"x" * 70000, "top.txt": b"1"}
+    files = {INNER: table(LINES), "Diver/Config/a.ini": b"x" * 70000, "top.txt": b"1", "é/ش.txt": b"2"}
     path = tmp_path / "a.pak"
     path.write_bytes(pak.build(files, version))
     found = pak.Pak(path)
@@ -165,6 +170,30 @@ def test_compressed_and_encrypted_archives(tmp_path, version, locked):
             assert caught.value.code == code
     found = pak.Pak(path, KEY if locked else None)
     assert {found.full(n): found.read(n) for n in found.names()} == files
+
+
+def test_version_12_names_files_without_a_closing_zero(tmp_path):
+    # The layout of Subnautica 2 (Unreal 5): folders keep the zero, files lose it.
+    data = pak.build({INNER: table(LINES)}, 12)
+    folder, _, file = INNER.rpartition("/")
+    named = struct.pack("<i", len(folder) + 2) + folder.encode() + b"/\0" + struct.pack("<i", 1)
+    assert named + struct.pack("<i", len(file)) + file.encode() + struct.pack("<i", 0) in data
+    path = tmp_path / "a.pak"
+    path.write_bytes(data)
+    assert pak.Pak(path).names() == [INNER]
+    assert pak.version_for(pak.Pak(path)) == 12
+
+
+def test_text_in_a_version_12_archive_is_found(game):
+    (game / BASE).write_bytes(pak.build({INNER: table(LINES)}, 12))
+    found = scan(game, set())
+    assert [(f["path"], f["suggested"]) for f in found["files"]] == [(TEXT, True)]
+    assert found["notices"] == []
+    packed = unreal.pack(game / BASE, "", {INNER: table({"start": "ابدأ"})})
+    (game / PATCH).parent.mkdir()
+    (game / PATCH).write_bytes(packed)
+    patch = pak.Pak(game / PATCH)
+    assert patch.version == 12 and texts(patch.read(INNER)) == {"start": "ابدأ"}
 
 
 def test_hash_of_a_path_is_the_one_unreal_uses():
@@ -341,8 +370,179 @@ def test_shared_zip_only_adds_the_patch(api, project, game, tmp_path):  # noqa: 
         assert f"Game files/{PATCH}" in shared.namelist()
         guide = shared.read("README.txt").decode("utf-8-sig")
         assert not any("locres" in name for name in shared.namelist())
-    assert "Delete this file" in guide and "احذف هذا الملف" in guide
+    assert "Delete the following" in guide and "احذف ما يلي" in guide
     assert "agree to replace" not in guide and "{" not in guide
+
+
+# The container beside the patch
+
+
+def global_table(version: int) -> bytes:
+    return iostore.MAGIC + bytes([version]) + bytes(127)
+
+
+@pytest.fixture
+def iostore_game(game):
+    (game / BASE).with_name("global.utoc").write_bytes(global_table(8))
+    return game
+
+
+def beside(game):
+    return [(game / PATCH).with_suffix(end) for end in (".ucas", ".utoc")]
+
+
+def test_empty_container_is_consistent(iostore_game):
+    made = iostore.beside(iostore_game / BASE)
+    table, held = made[".utoc"], made[".ucas"]
+    entries, blocks, block_size, methods = struct.unpack_from("<4I", table, 24)
+    container = table[56:64]
+    seeds = struct.unpack_from("<I", table, 84)[0]
+    assert (entries, blocks, block_size, methods, seeds) == (1, 1, 12, 0, 1)
+    assert len(table) == 144 + (12 + 10 + 24) * entries + 4 * seeds + 12 * blocks
+    assert table[144:156] == container + b"\0\0\0\x06"
+    assert int.from_bytes(table[161:166], "big") == len(held) == 64
+    assert held[:4] == b"nCoI" and held[8:16] == container
+    offset, size = struct.unpack_from("<qq", held, 44)
+    assert offset + size == len(held)
+
+
+@pytest.mark.parametrize("version, needed", [(7, False), (8, True), (9, True)])
+def test_container_is_added_only_where_its_layout_is_known(game, version, needed):
+    assert iostore.beside(game / BASE) == {}
+    (game / BASE).with_suffix(".utoc").write_bytes(global_table(version))
+    assert bool(iostore.beside(game / BASE)) == needed
+
+
+def test_container_comes_and_goes_with_the_patch(api, project, iostore_game, tmp_path):  # noqa: F811
+    add(api, project, TEXT)
+    batch(api, project)
+    assert ok(post(api, project, "install")) == [{"path": TEXT, "error": None}]
+    assert {p.name: p.read_bytes() for p in beside(iostore_game)} == {
+        f"Dhad_Arabic_P{end}": data for end, data in iostore.beside(iostore_game / BASE).items()
+    }
+    now = view(api, project)
+    assert now["files"][0]["state"] == "applied" and len(now["installed"]) == 3
+    ok(post(api, project, "export", path=str(tmp_path / "a.zip")))
+    with zipfile.ZipFile(tmp_path / "a.zip") as shared:
+        assert sum("Dhad_Arabic_P." in name for name in shared.namelist()) == 3
+    assert all(r["error"] is None for r in ok(post(api, project, "restore")))
+    assert not (iostore_game / PATCH).parent.exists()
+
+
+def test_patch_from_an_older_dhad_gets_its_container(api, project, game):  # noqa: F811
+    add(api, project, TEXT)
+    batch(api, project)
+    ok(post(api, project, "install"))  # as before: the archive alone
+    assert not any(p.exists() for p in beside(game))
+    (game / BASE).with_name("global.utoc").write_bytes(global_table(8))
+    assert view(api, project)["files"][0]["state"] == "outdated"
+    ok(post(api, project, "install"))
+    assert view(api, project)["files"][0]["state"] == "applied" and all(p.exists() for p in beside(game))
+    beside(game)[1].unlink()
+    assert view(api, project)["files"][0]["state"] == "outdated"
+    ok(post(api, project, "install"))
+    ok(post(api, project, "restore"))
+    assert not (game / PATCH).parent.exists()
+
+
+# Arabic letters for the fonts in archives
+
+HEADING = "Diver/Content/Fonts/Heading.ufont"
+BODY = "Diver/Content/Fonts/Body.ufont"
+
+
+def lettered(arabic: bool, weight: int = 400, **changes) -> bytes:
+    """A font with English letters, and Arabic ones on demand."""
+    font = TTFont(fonts._FOLDER / ("Cairo-Bold.ttf" if weight > 500 else "Cairo-Regular.ttf"))
+    if not arabic:
+        cut = subset.Subsetter(subset.Options(layout_features=["kern"], notdef_outline=True))
+        cut.populate(unicodes=[*range(32, 127), 0xC9])
+        cut.subset(font)
+    font["OS/2"].usWeightClass = weight
+    for name, value in changes.items():
+        setattr(font["hhea"], name, value)
+    out = io.BytesIO()
+    font.save(out)
+    return out.getvalue()
+
+
+def ufont(font: bytes) -> bytes:
+    return struct.pack("<I", len(font)) + font + bytes(4)
+
+
+def shaped(data: bytes) -> set[str]:
+    return {r.ScriptTag for r in TTFont(io.BytesIO(data))["GSUB"].table.ScriptList.ScriptRecord}
+
+
+def paks(tmp_path, files: dict[str, bytes]):
+    (tmp_path / "Paks").mkdir()
+    (tmp_path / "Paks/a.pak").write_bytes(pak.build(files, 12))
+    return tmp_path / "Paks"
+
+
+@pytest.mark.parametrize("wrap", [ufont, bytes])
+def test_heading_font_gets_arabic_letters(tmp_path, wrap):
+    plain = lettered(False, 700, ascent=900)
+    folder = paks(tmp_path, {HEADING: wrap(plain), BODY: wrap(lettered(True))})
+    made, failed = pak_fonts.arabic(folder, "", False)
+    assert list(made) == [HEADING] and failed == []
+    data = made[HEADING]
+    if wrap is ufont:
+        assert struct.unpack_from("<I", data)[0] == len(data) - 8 and data.endswith(bytes(4))
+        data = data[4:-4]
+    old, new = TTFont(io.BytesIO(plain)), TTFont(io.BytesIO(data))
+    assert fonts.describe(data)["arabic"] and "arab" in shaped(data)  # letters join
+    assert (new["hhea"].ascent, new["OS/2"].usWeightClass) == (900, 700)
+    for code, name in old.getBestCmap().items():
+        assert new["hmtx"][new.getBestCmap()[code]] == old["hmtx"][name]
+        assert new["glyf"][new.getBestCmap()[code]].numberOfContours == old["glyf"][name].numberOfContours
+
+
+def test_legacy_fix_needs_the_joined_shapes(tmp_path):
+    cut = TTFont(io.BytesIO(lettered(True)))
+    for table in cut["cmap"].tables:
+        table.cmap = {c: n for c, n in table.cmap.items() if c < 0xFB50}
+    out = io.BytesIO()
+    cut.save(out)
+    folder = paks(tmp_path, {BODY: ufont(out.getvalue())})
+    assert pak_fonts.arabic(folder, "", False) == ({}, [])
+    made, failed = pak_fonts.arabic(folder, "", True)  # Cairo steps in
+    assert failed == [] and fonts.describe(made[BODY][4:-4])["shapes"]
+
+
+def test_fonts_that_cannot_or_need_not_change(tmp_path):
+    plain = ufont(lettered(False))
+    folder = paks(tmp_path, {
+        "Engine/Content/Slate/Fonts/Roboto.ttf": plain, "Diver/Content/Fonts/GameIcons.ufont": plain,
+        "Diver/Content/Fonts/Broken.ufont": plain[:200], "Diver/Content/Fonts/Done.ufont": ufont(lettered(True)),
+    })  # fmt: skip
+    assert pak_fonts.arabic(folder, "", False) == ({}, [])
+    (folder / "b.pak").write_bytes(pak.build({HEADING: plain}, 12))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pak_fonts, "extend", lambda *_: 1 / 0)
+        assert pak_fonts.arabic(folder, "", False) == ({}, [HEADING])
+
+
+def test_fonts_are_installed_restored_and_not_shared(api, project, iostore_game, tmp_path):  # noqa: F811
+    heading = ufont(lettered(False, 700))
+    (iostore_game / BASE).with_name("Fonts.pak").write_bytes(pak.build({HEADING: heading}, 12))
+    add(api, project, TEXT)
+    batch(api, project)
+    assert view(api, project)["pak_fonts"] == {"added": [], "failed": []}
+    assert ok(post(api, project, "install")) == [{"path": TEXT, "error": None}]
+    patch = pak.Pak(iostore_game / PATCH)
+    assert sorted(patch.names()) == [HEADING, INNER]
+    assert fonts.describe(patch.read(HEADING)[4:-4])["arabic"]
+    now = view(api, project)
+    assert now["pak_fonts"] == {"added": ["Heading"], "failed": []} and now["files"][0]["state"] == "applied"
+    answer = ok(post(api, project, "export", path=str(tmp_path / "a.zip")))
+    assert answer["left_out"] == 1
+    with zipfile.ZipFile(tmp_path / "a.zip") as shared:
+        (tmp_path / "shared.pak").write_bytes(shared.read(f"Game files/{PATCH}"))
+    assert pak.Pak(tmp_path / "shared.pak").names() == [INNER]
+    ok(post(api, project, "restore"))
+    assert view(api, project)["pak_fonts"] == {"added": [], "failed": []}
+    assert not (iostore_game / PATCH).parent.exists()
 
 
 @pytest.mark.parametrize("name, engine", [

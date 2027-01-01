@@ -25,7 +25,7 @@ automatic check says nothing. "Check for updates" on the same page asks at once.
    and publish with the installer attached. Drafts and pre-releases are not offered.
 
    ```
-   gh release create v1.3.0 dist/Dhad-Setup-1.3.0.exe --title "Dhad 1.3.0 · ضاد" --notes-file notes.md
+   gh release create v1.3.1 dist/Dhad-Setup-1.3.1.exe --title "Dhad 1.3.1 · ضاد" --notes-file notes.md
    ```
 
    In the notes, keep the Arabic inside `<div dir="rtl">` with a blank line after it and before `</div>`, or GitHub
@@ -157,13 +157,20 @@ Dhad reads `.pak` versions 1 to 12 with Zlib, Gzip, Zstd, LZ4 or Oodle compressi
 archives. It adds `Content/Paks/~mods/Dhad_Arabic_P.pak`, which the engine loads last, and restoring deletes it.
 
 - **Encrypted archives** need the game's AES key (hex or Base64). It is kept in Dhad's database on this PC.
-- **Version 12** hashes file names in a way that is not verified here, so those games get a version 11 patch.
+- **Version 12** names files in UTF-8 without a closing zero, while folders keep theirs. Checked against Subnautica 2,
+  whose path hashes also match ours. A game with version 12 gets a version 12 patch.
 - **Signed archives** (`.sig`) and games with their own checks may ignore the patch. Dhad warns about `.sig` files.
-- **IoStore** (`.utoc`, `.ucas`) and text inside Unity's `.assets` cannot be changed. Dhad says so and points to live translation.
+- **Games with IoStore** skip a `.pak` without a `.utoc` and `.ucas` of the same name, so Dhad adds an empty pair
+  (`unreal/iostore.py`). Only for tables of version 8 and later; what older Unreal 5 games want is not checked.
+- **Assets in IoStore** (`.utoc`, `.ucas`) and text inside Unity's `.assets` cannot be changed. Dhad says so and points to live translation.
 - **Oodle** is unpacked by `files/unreal/oodle/unpack.py`, a separate program under the GPL 3 (see `LICENSE.txt` beside
   it), because it uses pyooz. Never import it or `ooz` from the app. `make_backend.py` keeps its source in the package.
 
-Fonts inside Unreal archives cannot be replaced.
+**Fonts.** Installing also looks for `.ufont`, `.ttf` and `.otf` files in the archives that have English letters but no
+Arabic ones, and adds them to the patch with Arabic letters (`unreal/fonts.py`). The letters come from the game's font
+of the nearest weight that has them, or from Cairo. English letters and line height stay. Fonts of the engine, for
+emoji and for symbols are left out, and so are `.otf` outlines and variable fonts, which Dhad names on the Install tab.
+A shared zip never holds these fonts, since they belong to the game.
 
 ### Unity fonts
 
@@ -224,7 +231,8 @@ backend/
     prompts.py      Localization brief and style presets
     providers/      One file per engine. machine.py is shared by the two free ones
     quality.py      Is this a translation at all? Finds repeats, foreign letters, stray diacritics
-                    Also finds texts a game garbled on purpose, which are left as they are
+                    Also finds texts a game garbled on purpose and compass directions (N, SW), which are left
+                    as they are
     ui_terms.py     Fixed Arabic for menu labels, used without an engine, and what a key says about a label
     ollama_setup.py   Finds, installs and starts Ollama, and downloads its models
     ollama_fast.py    A second, temporary Ollama that translates 4 texts at once

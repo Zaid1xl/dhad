@@ -6,6 +6,7 @@ in the user's own glossary goes first.
 """
 
 import re
+import unicodedata
 
 _TERMS = """
 Play = لعب
@@ -18,7 +19,7 @@ Start Game = بدء اللعبة
 Load Game = تحميل لعبة
 Save = حفظ
 Save Game = حفظ اللعبة
-Save and Quit | Save & Quit | Save and Exit | Save & Exit = حفظ وخروج
+Save and Quit | Save and Exit = حفظ وخروج
 Main Menu = القائمة الرئيسية
 Pause Menu = قائمة الإيقاف المؤقت
 Pause = إيقاف مؤقت
@@ -70,7 +71,8 @@ Game Over = انتهت اللعبة
 Press any key | Press any button = اضغط أي زر
 Inventory = المخزون
 Achievements = الإنجازات
-Singleplayer | Single Player = لعب فردي
+Singleplayer | Single Player | Play Singleplayer | Play Single Player = اللعب الفردي
+New Singleplayer Game | New Single Player Game = لعبة فردية جديدة
 Multiplayer = لعب جماعي
 Tutorial = الشرح التعليمي
 Fullscreen | Full Screen = ملء الشاشة
@@ -138,7 +140,7 @@ Slot 4 = الخانة 4
 Slot 5 = الخانة 5
 Overwrite = استبدال
 Overwrite Save = استبدال الحفظ
-Save & Quit to Desktop | Save and Quit to Desktop = حفظ وخروج إلى سطح المكتب
+Save and Quit to Desktop = حفظ وخروج إلى سطح المكتب
 Back to Game | Return to Game = العودة إلى اللعبة
 Checkpoint = نقطة حفظ
 Load Checkpoint | Load Last Checkpoint = تحميل آخر نقطة حفظ
@@ -300,6 +302,13 @@ Rotate Item Right = تدوير العنصر لليمين
 Inventory Full = المخزون ممتلئ
 Map = الخريطة
 Compass = البوصلة
+Furniture and Decor = الأثاث والديكور
+Farming = الزراعة
+Hatch = فتحة دخول
+Moonpool | Moon Pool = حوض القمر
+Divisional = فواصل داخلية
+Nook = ركن
+Standard Elements = عناصر أساسية
 Mouse Wheel Up = عجلة الفأرة لأعلى
 Mouse Wheel Down = عجلة الفأرة لأسفل
 Left Shift = مفتاح Shift الأيسر
@@ -338,7 +347,9 @@ Square Button = زر المربع
 
 
 def _key(text: str) -> str:
-    return re.sub(r"[\s\-]+", " ", text.replace("’", "'")).strip().casefold()
+    """"Save&Quit", "SAVE & QUIT" and "Save and quit" are one label, and so are "Décor" and "Decor"."""
+    text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return re.sub(r"[\s\-]+", " ", text.replace("’", "'").replace("&", " and ")).strip().casefold()
 
 
 TERMS = {

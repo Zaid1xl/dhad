@@ -509,6 +509,21 @@ def test_labels_from_an_earlier_version_are_put_right(api, fake, tmp_path, monke
     assert len(fake.requests) == asked
 
 
+def test_compass_from_an_earlier_version_gets_its_letters_back(api, fake, tmp_path, monkeypatch):  # noqa: F811
+    project, file = menu(api, tmp_path, {"North": "NE", "West": "SW", "East": "SE", "Line": "The reactor is cold"})
+    with monkeypatch.context() as before:
+        before.setattr("taarib.quality.compass", lambda _: False)
+        batch(api, project)
+        mine = next(r for r in rows(api, file["id"]) if r["source"] == "SE")
+        ok(api.patch(f"/api/files/strings/{mine['id']}", json={"target": "ق"}))
+    ok(api.get(f"/api/files/projects/{project}"))
+    assert {r["source"]: r["status"] for r in rows(api, file["id"])} == {"SE": "edited", "The reactor is cold": "translated"}
+    assert {r["source"] for r in rows(api, file["id"], only="excluded")} == {"NE", "SW"}
+    ok(post(api, project, "install"))
+    written = json.loads((tmp_path / "m/English.json").read_text(encoding="utf-8"))
+    assert (written["North"], written["West"], written["East"]) == ("NE", "SW", "ق")
+
+
 def test_only_the_kind_of_a_label_reaches_the_engine(api, fake, tmp_path):  # noqa: F811
     project, _ = menu(api, tmp_path, {"SeamothMenu_Hull": "Hull upgrades", "Hull": "The hull is broken"})
     batch(api, project)

@@ -56,16 +56,16 @@ _ADD_AR = """\
 3. انسخ محتويات مجلد "{folder}" إلى مجلد اللعبة. لا يُستبدل أي ملف من ملفات اللعبة.
 
 الإزالة
-احذف هذا الملف من مجلد اللعبة:
+احذف ما يلي من مجلد اللعبة:
 {added}"""
 _ADD_EN = """\
 3. Copy what is inside "{folder}" into the game's folder. None of the game's own files are replaced.
 
 Remove
-Delete this file from the game's folder:
+Delete the following from the game's folder:
 {added}"""
-_ALSO_AR = "\nواحذف هذا الملف الذي لم يكن في اللعبة:\n{added}"
-_ALSO_EN = "\nAlso delete this file, which the game did not have:\n{added}"
+_ALSO_AR = "\nواحذف ما يلي، فهو لم يكن في اللعبة:\n{added}"
+_ALSO_EN = "\nAlso delete the following, which the game did not have:\n{added}"
 
 
 def _steps(replace: str, add: str, also: str, replaces: bool, added: list[str]) -> str:
