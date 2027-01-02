@@ -115,6 +115,18 @@ progress::-webkit-progress-bar { background: var(--deep); }
 progress::-webkit-progress-value { background: var(--sand-deep); }
 progress:indeterminate { accent-color: var(--sand-deep); }
 
+/* Dialogs */
+
+dialog {
+  width: min(520px, calc(100vw - 48px)); padding: 24px; border: 1px solid var(--edge); border-radius: 8px;
+  background: var(--card); color: var(--ink);
+}
+dialog::backdrop { background: rgb(0 0 0 / .6); }
+dialog h2 { margin: 0 0 12px; }
+dialog p { margin: 0 0 12px; }
+dialog .check { margin: 16px 0 4px; }
+dialog .actions { justify-content: flex-end; margin-top: 24px; }
+
 /* Cards */
 
 .card, .panel, .advanced, .list, .pairs, .steps > li, .stats > div, .scroll {

@@ -9,7 +9,7 @@ from .. import quality, ui_terms
 from ..protect import TagError, check, compile_patterns, protect, restore
 from ..providers.base import ProviderError
 from ..store import Store
-from ..translator import Line, stays
+from ..translator import Line, forget_parts, stays
 from . import fonts, formats, scan, shaping
 from .estimate import _answer, estimate, fresh_jobs
 from .export import write_zip
@@ -179,10 +179,24 @@ class FileService:
             self._records.touch_files(project_id)  # what is installed no longer matches
         return self.view(project_id)
 
-    def delete_project(self, project_id: int) -> None:
+    def start_over(self, project_id: int) -> dict:
+        """Back to 0%. What is installed in the game stays until it is restored or updated."""
+        self._project(project_id)
+        if self._task and not self._task.done():
+            raise FileError("busy")
+        self._job = None
+        self._records.forget_translations(project_id)
+        forget_parts()
+        return self.view(project_id)
+
+    def delete_project(self, project_id: int, forget: bool = False) -> None:
+        """forget: also delete its saved translations, which otherwise wait for the game to come back."""
         if self.view(project_id)["installed"]:
             raise FileError("restore_first")
         self._stop_if(project_id)
+        if forget:
+            self._records.forget_translations(project_id)
+            forget_parts()
         self._workspace(self._project(project_id)).forget()
         self._records.delete_project(project_id)
 

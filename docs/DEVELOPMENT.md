@@ -25,7 +25,7 @@ automatic check says nothing. "Check for updates" on the same page asks at once.
    and publish with the installer attached. Drafts and pre-releases are not offered.
 
    ```
-   gh release create v1.3.1 dist/Dhad-Setup-1.3.1.exe --title "Dhad 1.3.1 · ضاد" --notes-file notes.md
+   gh release create v1.3.2 dist/Dhad-Setup-1.3.2.exe --title "Dhad 1.3.2 · ضاد" --notes-file notes.md
    ```
 
    In the notes, keep the Arabic inside `<div dir="rtl">` with a blank line after it and before `</div>`, or GitHub
@@ -100,7 +100,16 @@ If Dhad started Ollama, it stops it when it closes. One that was already running
 1,500 letters, Dhad therefore starts a second, temporary Ollama with 4 slots on a private port of this PC
 (`ollama_fast.py`), unloads the model from the first one, and ends the second one after the batch. It uses the normal
 Ollama instead if the model does not fit in graphics memory with 4 slots, if the address is another PC, or if anything
-goes wrong. Live translation comes first: starting it ends the second Ollama.
+goes wrong. Live translation comes first: starting it ends the second Ollama. 6 slots were no faster than 4.
+
+Up to 12 short texts (60 letters each, 400 together) go into one request, and each answer is held to a pattern of
+Arabic letters, its own markers and the abbreviations of the original. Lists of 16, or with longer texts, were faster
+still, but answers changed places or lost a sentence. The brief and the examples stand first and never change, so Ollama
+reads them only once.
+
+**Long texts.** A small model gets each paragraph on its own (`parts.py`), and the line breaks and heading numbers
+between them never reach it. Only a paragraph that failed is asked for again, then in parts of a few sentences, then
+sentence by sentence. If one still fails, the others are kept until Dhad closes, so the next try is short.
 
 Short lines without tags go 6 to a request. A wrong reply for such a list is not repaired: each line is asked again
 alone. Texts over 40 letters are held to a pattern that allows Arabic, the tags, and the names and signs of the
@@ -233,7 +242,10 @@ backend/
     quality.py      Is this a translation at all? Finds repeats, foreign letters, stray diacritics
                     Also finds texts a game garbled on purpose and compass directions (N, SW), which are left
                     as they are
-    ui_terms.py     Fixed Arabic for menu labels, used without an engine, and what a key says about a label
+    parts.py        Splits long texts for small models
+    ui_terms.py     Fixed Arabic for menu labels, used without an engine, a few words with the same Arabic in every
+                    sentence ("Shaders"), sent along only with texts that have them, and what a key says about a label.
+                    Part of the app, never written to a glossary, so updates reach everyone and overwrite nothing
     ollama_setup.py   Finds, installs and starts Ollama, and downloads its models
     ollama_fast.py    A second, temporary Ollama that translates 4 texts at once
     offline_model.py  Downloads and converts the offline model
@@ -325,8 +337,10 @@ electron-builder.yml  Installer settings
 - **Security.** The service listens on 127.0.0.1 only, on a random port, and requires a token created
   at each launch. It exits with the app, even after a crash.
 
-Data is in `%APPDATA%\taarib\taarib.db`, original game files in `%APPDATA%\taarib\backups`. The app was first
-called Taarib. That folder, the `taarib` Python package and the saved keys keep the old name, so nothing is lost.
+Data is in `%APPDATA%\Dhad\taarib.db`, original game files in `%APPDATA%\Dhad\backups`. The app was first called
+Taarib, and up to version 1.3.1 the folder was `%APPDATA%\taarib`. `app/main/data-folder.ts` renames it at the start,
+before anything in it is open. If Windows refuses, Dhad uses the old folder and tries again at the next start. The
+database file, the `taarib` Python package and the saved keys keep the old name, so nothing is lost.
 
 ## Add an engine
 

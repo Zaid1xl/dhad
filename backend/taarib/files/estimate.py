@@ -3,10 +3,11 @@
 import math
 
 from .. import prompts
+from ..protect import compile_patterns
 from ..providers.claude import PRICES
 from ..store import Store
 from ..providers.ollama import OllamaProvider
-from ..translator import Job, Line, chunks_of, plan, request_for, small_groups
+from ..translator import Job, Line, chunks_of, in_parts, plan, request_for, small_groups
 
 # Current AI models think before they answer, and that is billed as output. How much depends on the
 # text, so the estimate is a range until a finished batch shows the real ratio.
@@ -68,7 +69,8 @@ def estimate(
     brief = tokens(prompts.system_prompt(game["style"], game["name"], game["notes"], local))
     if local:  # a request for each group, with the examples
         brief += sum(tokens(english + arabic) for english, arabic in prompts.LOCAL_EXAMPLES)
-        sent = brief * len(small_groups(fresh, OllamaProvider.together))
+        asked, _ = in_parts(fresh, compile_patterns(game["tag_patterns"]))
+        sent = brief * len(small_groups(asked, OllamaProvider.together))
         sent += sum(tokens(job.protected.text) for job in fresh)
     else:
         sent = sum(brief + tokens(request_for(chunk)) for chunk in chunks)

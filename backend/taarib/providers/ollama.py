@@ -1,12 +1,12 @@
 """Models on this PC. They are small, so they get a short brief, and one text or a short list.
 
-Measured with qwen2.5:7b: given the batches and ⟦0⟧ markers that larger models handle, it dropped
+Measured with qwen2.5:7b: given the large batches and ⟦0⟧ markers that larger models handle, it dropped
 nearly every marker, and sometimes repeated one word until its window was full. With single texts,
 {0} markers and a few examples to copy, it keeps them.
 
 One in four answers also had a few Chinese or Russian letters. All but short ones are therefore held to
 a pattern: Arabic, the abbreviations of the original, and every marker in its place. A pattern can trap
-a model as well, so the last attempt is always free.
+a model as well, so the last attempt starts without it.
 """
 
 import asyncio
@@ -16,7 +16,9 @@ import re
 import httpx
 
 from .. import prompts
-from ..quality import acronyms, gibberish
+from ..parts import sentences
+from ..protect import is_break
+from ..quality import acronyms, foreign, gibberish
 from .base import Completion, Provider, ProviderError, code_for_status
 
 # The first request loads the model from disk, which can take minutes.
@@ -26,28 +28,26 @@ _TIMEOUT = httpx.Timeout(600.0, connect=5.0)
 # of them, a 7B model still fits into 8 GB.
 _CONTEXT_TOKENS = 4096
 _LARGE_CONTEXT_TOKENS = 16384
-# In letters. Above the first, qwen2.5:7b slips into Chinese or Russian so often that the pattern pays
-# from the first attempt. Above the second, a retry goes in parts.
+# In letters. Above this, qwen2.5:7b slips into Chinese or Russian so often that the pattern pays
+# from the first attempt.
 _HELD_FIRST = 40
-_LONG = 160
 # Ollama unloads a model after five idle minutes, and loading it again takes many seconds.
 _KEEP_LIVE, _KEEP_AFTER = "30m", "5m"
 
 _MARKER = re.compile(r"⟦(\d+)⟧")
 _BRACES = re.compile(r"\{\s*(\d+)\s*\}")
-_BREAKS = ("\n", "\r\n", "\\n", "\\r")
 # Small models mix in the digits and stops of other languages.
 _SIGNS = " .,!?:;%'()/+*&-"
 _ARABIC = r"[\u0621-\u063a\u0641-\u064a،؛؟«»0-9 .,!?:;%'()/+*&-]"
-_NUMBERED = re.compile(r"(\d+)\s*[|｜]\s*(.+)")
+_ENDS = {".": ".", "!": "!", "?": "؟"}
 _TIDY = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹。，", "01234567890123456789.،")
 
 
 class OllamaProvider(Provider):
     name = "ollama"
     short_brief = True
-    parallel = 4  # Ollama queues what it is not set up to do at the same time
-    together = 6
+    parallel = 4  # Ollama queues what it is not set up to do at the same time. 6 were no faster
+    together = 12  # with 16, and with longer texts, answers sometimes changed places or lost a sentence
 
     def __init__(self, base_url: str):
         self.client = httpx.AsyncClient(base_url=base_url, timeout=_TIMEOUT)
@@ -81,9 +81,9 @@ class OllamaProvider(Provider):
         usage = {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
         gate = asyncio.Semaphore(self.parallel)
 
-        async def ask(text: str, notes: str = "", again: bool = False, held: bool = False) -> str:
+        async def ask(text: str, notes: str = "", again: bool = False, held: bool = False, last: bool = False) -> str:
             async with gate:
-                return await self._ask(system, text, previous, model, again, usage, live, notes, held)
+                return await self._ask(system, text, previous, model, again, usage, live, notes, held, last)
 
         async def one(line: dict) -> dict:
             pieces = _pieces(line["text"], line.get("markers", {}))
@@ -92,18 +92,22 @@ class OllamaProvider(Provider):
             held = not live and not line.get("last")
             for piece in pieces:
                 # A small model that lost its way in a long text manages it sentence by sentence.
-                parts = _sentences(piece.text) if again else [piece.text]
-                for n, part in enumerate(parts):
+                parts = sentences(piece.text) if again else [piece.text]
+                for n, part in enumerate(parts):  # the spaces between them are parts as well
                     if any(ch.isalpha() for ch in _MARKER.sub("", part)):
-                        parts[n] = await ask(part, notes, again, held and (again or len(part) > _HELD_FIRST))
-                piece.text = " ".join(parts)
+                        parts[n] = await ask(part, notes, again, held and (again or len(part) > _HELD_FIRST), line.get("last", False))
+                piece.text = "".join(parts)
             return {"id": line["id"], "text": "".join(piece.render() for piece in pieces)}
 
         kinds = {n.get("hint", "") for n in lines}
         if not live and 1 < len(lines) <= self.together and all(_plain(n) for n in lines) and len(kinds) == 1:
-            notes = f"Each of the next texts is {hint} in the game." if (hint := kinds.pop()) else ""
+            notes = [f"Each of the next texts is {hint} in the game."] if (hint := kinds.pop()) else []
+            # What to call things, once for the whole list.
+            notes = "\n".join([*notes, prompts.local_notes({"text": "\n".join(n["text"] for n in lines)}, terms)]).strip()
             try:
-                if texts := _split_list(await ask(_as_list(n["text"] for n in lines), notes), len(lines)):
+                async with gate:
+                    texts = await self._ask_list(system, [n["text"] for n in lines], previous, model, usage, notes)
+                if texts:
                     good = [{"id": n["id"], "text": text} for n, text in zip(lines, texts)]
                     return Completion({"translations": good}, model, usage)
             except ProviderError as error:
@@ -120,8 +124,37 @@ class OllamaProvider(Provider):
 
     async def _ask(
         self, system: str, text: str, previous: list[dict], model: str, again: bool, usage: dict,
-        live: bool = False, notes: str = "", held: bool = False,
+        live: bool = False, notes: str = "", held: bool = False, last: bool = False,
     ) -> str:
+        body = self._body(system, text, previous, model, again, notes, live)
+        messages = body["messages"]
+
+        async def by_pattern(temperature: float) -> str:
+            # The pattern leaves no room for a missing marker or Chinese letters, but a small model can
+            # also lose its way in it. Then a free answer is the better one.
+            shape = {"role": "system", "content": 'Answer the next text as {"arabic": "..."} on one line.'}
+            quoted = {"role": "user", "content": _guillemets(messages[-1]["content"])}
+            asked = {**body, "messages": [*messages[:-1], shape, quoted], "format": _held_to(text)}
+            asked["options"] = {**body["options"], "temperature": temperature}
+            answer = _quoted_as(text, _from_json(await self._send(asked, usage, strict=False)))
+            return answer if answer and not gibberish(text, answer) else ""
+
+        if held and (answer := await by_pattern(body["options"]["temperature"])):
+            return _tidy(answer, text)
+        if not last:
+            return _tidy(await self._send(body, usage), text)
+        answer = _tidy(await self._send(body, usage, strict=False), text)
+        if not answer or gibberish(text, answer) or foreign(answer, [text]):
+            # Nothing comes after this, so once more with the pattern, and other words.
+            answer = _tidy(await by_pattern(0.8), text) or answer
+        if not answer:
+            raise ProviderError("truncated")
+        return answer
+
+    @staticmethod
+    def _body(
+        system: str, text: str, previous: list[dict], model: str, again: bool, notes: str, live: bool = False
+    ) -> dict:
         # Everything up to the notes is the same in every request, so Ollama reads it only once.
         messages = [{"role": "system", "content": system}]
         for english, arabic in [*prompts.LOCAL_EXAMPLES, *((p["text"], p["arabic"]) for p in previous)]:
@@ -129,7 +162,7 @@ class OllamaProvider(Provider):
             messages.append({"role": "assistant", "content": arabic})
         if notes:
             messages.append({"role": "system", "content": notes})
-        messages.append({"role": "user", "content": _MARKER.sub(r"{\1}", text)})
+        messages.append({"role": "user", "content": _MARKER.sub(r"{\1}", text).replace("\xa0", " ")})
         body = {
             "model": model,
             "messages": messages,
@@ -144,18 +177,25 @@ class OllamaProvider(Provider):
         }
         if live:
             body["keep_alive"] = _KEEP_LIVE
-        if held:
-            # The pattern leaves no room for a missing marker or Chinese letters, but a small model can
-            # also lose its way in it. Then a free answer is the better one.
-            quoted = _guillemets(body["messages"][-1]["content"])
-            shape = {"role": "system", "content": 'Answer the next text as {"arabic": "..."} on one line.'}
-            asked = {**body, "messages": [*messages[:-1], shape, {"role": "user", "content": quoted}]}
-            answer = _from_json(await self._send({**asked, "format": _held_to(text)}, usage, strict=False))
-            if quoted != body["messages"][-1]["content"]:
-                answer = answer.replace("«", '"').replace("»", '"')
-            if answer and not gibberish(text, answer):
-                return _tidy(answer, text)
-        return _tidy(await self._send(body, usage), text)
+        return body
+
+    async def _ask_list(
+        self, system: str, texts: list[str], previous: list[dict], model: str, usage: dict, notes: str
+    ) -> list[str] | None:
+        """Several texts in one answer, each held to its own pattern, so none can be left out or slip into
+        Chinese. None when the answer is unusable."""
+        body = self._body(system, _as_list(_guillemets(text) for text in texts), previous, model, False, notes)
+        names = [str(n) for n in range(1, len(texts) + 1)]
+        shape = 'Answer the next texts as {"1": "...", "2": "..."} with the Arabic of each, on one line.'
+        body["messages"].insert(-1, {"role": "system", "content": shape})
+        held = {name: _held_to(text)["properties"]["arabic"] for name, text in zip(names, texts)}
+        body["format"] = {"type": "object", "properties": held, "required": names}
+        try:
+            answers = json.loads(await self._send(body, usage, strict=False), strict=False)
+            found = [" ".join(str(answers[name]).split()) for name in names]
+        except (ValueError, KeyError, TypeError):
+            return None
+        return [_tidy(_quoted_as(text, arabic), text) for text, arabic in zip(texts, found)]
 
     async def _send(self, body: dict, usage: dict, strict: bool = True) -> str:
         """The model's answer. Not strict: "" when it is unusable or cannot be asked for."""
@@ -199,43 +239,27 @@ class OllamaProvider(Provider):
 
 def _window(messages: list[dict], text: str) -> int:
     """How many tokens Ollama makes room for. The same for nearly all texts, since another size loads
-    the model again. Arabic has about two letters for each token, and the answer needs room too."""
-    size = sum(len(m["content"]) for m in messages) / 2 + 1.2 * len(text) + 80
+    the model again. English has more than three letters for each token, Arabic about two, and the answer
+    needs room too."""
+    letters = "".join(m["content"] for m in messages)
+    plain = sum(ch.isascii() for ch in letters)
+    size = plain / 3 + (len(letters) - plain) / 1.8 + 1.2 * len(text) + 80
     return _CONTEXT_TOKENS if size < _CONTEXT_TOKENS else _LARGE_CONTEXT_TOKENS
 
 
 def _plain(line: dict) -> bool:
-    """Nothing to copy, and nothing to know about it."""
-    return set(line) <= {"id", "text", "hint"} and not _MARKER.search(line["text"])
+    """Nothing to know about it that is not true of the others, and no line break to keep."""
+    return set(line) <= {"id", "text", "hint", "markers"} and not any(map(is_break, line.get("markers", {}).values()))
 
 
 def _as_list(texts) -> str:
     return "\n".join(f"{n}| {text}" for n, text in enumerate(texts, 1))
 
 
-def _split_list(answer: str, count: int) -> list[str] | None:
-    """The lines of "1| ...", or None unless each one is there once and in order."""
-    found = [_NUMBERED.fullmatch(line.strip()) for line in answer.strip().splitlines() if line.strip()]
-    if len(found) != count or not all(found):
-        return None
-    if [int(m[1]) for m in found] != list(range(1, count + 1)):
-        return None
-    return [m[2].strip() for m in found]
-
-
-def _sentences(text: str) -> list[str]:
-    """Long texts in parts of a few sentences."""
-    parts = [""]
-    for sentence in re.split(r"(?<=[.!?…])\s+(?=[^a-z])", text) if len(text) > _LONG else [text]:
-        if parts[-1] and len(parts[-1]) + len(sentence) > _LONG:
-            parts.append("")
-        parts[-1] = f"{parts[-1]} {sentence}".strip()
-    return parts
-
-
 def _tidy(answer: str, text: str) -> str:
-    lines = answer.splitlines() if _NUMBERED.match(text) else [answer]  # a list keeps its lines
-    answer = "\n".join(" ".join(line.split()) for line in lines).translate(_TIDY)
+    answer = " ".join(answer.split()).translate(_TIDY)
+    if re.search(r"[^\W\d_][.!?]$", text) and re.search(r"[^\W_]$", answer):
+        answer += _ENDS[text[-1]]  # held to the pattern, it often leaves the last sign out
     if answer[:1] in '"“«' and text[:1] not in '"“«':
         answer = answer.strip('"“”«»')
     answer = _BRACES.sub(r"⟦\1⟧", answer)
@@ -251,6 +275,11 @@ def _from_json(answer: str) -> str:
     except (ValueError, KeyError, TypeError):
         broken = re.search(r'"arabic"\s*:\s*"(.*?)"?\s*\}?\s*$', answer, re.DOTALL)
         return broken[1].replace('\\"', '"').replace("\\n", " ") if broken else ""
+
+
+def _quoted_as(text: str, answer: str) -> str:
+    """Undoes `_guillemets`, unless the original had « » itself."""
+    return answer.replace("«", '"').replace("»", '"') if '"' in text else answer
 
 
 def _guillemets(text: str) -> str:
@@ -306,7 +335,7 @@ class _Piece:
 def _pieces(text: str, markers: dict[str, str]) -> list[_Piece]:
     """Splits at line breaks, which are never sent, so none can get lost. A sentence that runs over
     a break is translated whole and wrapped again."""
-    breaks = [re.escape(m) for m, token in markers.items() if token in _BREAKS]
+    breaks = [re.escape(m) for m, token in markers.items() if is_break(token)]
     if not breaks:
         return [_Piece(text)]
     parts = re.split(f"({'|'.join(breaks)})", text)

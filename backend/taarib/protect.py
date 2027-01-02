@@ -31,14 +31,20 @@ _PATTERNS = [
     r"\[/[A-Za-z]+\]",  # [/b]
     r"\[(?=[^\[\]\s]*[_\d=:/])[^\[\]\s]+\]",  # [Button_A], [color=#fff], [F1]
     r"\[[A-Z]{1,3}\]",  # [A], [LMB]
+    r"\[[A-Za-z]*[a-z][A-Z][A-Za-z]*\]",  # [InteractAction]
     rf"(?i:\[(?:{_BRACKET_WORDS})\])",
     r"\\u[0-9A-Fa-f]{4}",
     r"\\[nrt\"'\\]",  # literal two-character escapes
     r"\r\n|\n|\t",
 ]
 
-_MARKER = re.compile(r"⟦\s*(\d+)\s*⟧")
+MARKER = re.compile(r"⟦\s*(\d+)\s*⟧")
 _TAG_NAME = re.compile(r"[<\[](/?)([A-Za-z][\w\-]*)?")
+
+
+def is_break(token: str) -> bool:
+    """A line break, also one written as \\n."""
+    return token in ("\n", "\r\n", "\\n", "\\r")
 
 
 @dataclass(frozen=True)
@@ -49,7 +55,7 @@ class Protected:
     @property
     def translatable(self) -> bool:
         """False for strings with nothing to translate: "{0}/{1}", "100%", "---"."""
-        return any(ch.isalpha() for ch in _MARKER.sub("", self.text))
+        return any(ch.isalpha() for ch in MARKER.sub("", self.text))
 
 
 class TagError(ValueError):
@@ -79,7 +85,8 @@ def protect(text: str, pattern: re.Pattern[str] = DEFAULT) -> Protected:
 
 def restore(translated: str, protected: Protected) -> str:
     """Put the original tags back. Raises TagError if the model damaged any marker."""
-    found = [int(n) for n in _MARKER.findall(translated)]  # int() also reads ٠١٢
+    translated = _mend_breaks(translated, protected)
+    found = [int(n) for n in MARKER.findall(translated)]  # int() also reads ٠١٢
     expected = Counter(range(len(protected.tokens)))
     actual = Counter(found)
     if actual != expected:
@@ -89,18 +96,64 @@ def restore(translated: str, protected: Protected) -> str:
         if extra := sorted((actual - expected).elements()):
             parts.append("unexpected " + ", ".join(f"⟦{n}⟧" for n in extra))
         raise TagError("; ".join(parts))
-    if "⟦" in _MARKER.sub("", translated) or "⟧" in _MARKER.sub("", translated):
+    if "⟦" in MARKER.sub("", translated) or "⟧" in MARKER.sub("", translated):
         raise TagError("a marker is malformed")
 
     if _nested(protected.tokens) and not _nested([protected.tokens[n] for n in found]):
         raise TagError("opening and closing tags are out of order")
-    return _MARKER.sub(lambda m: protected.tokens[int(m.group(1))], translated)
+    return MARKER.sub(lambda m: protected.tokens[int(m.group(1))], translated)
+
+
+def _mend_breaks(translated: str, protected: Protected) -> str:
+    """A long translation is not worth less because a line break in it was lost or doubled, so that is put
+    right here. Variables and tags never are: `restore` rejects the text if one is missing."""
+    breaks = {n for n, token in enumerate(protected.tokens) if is_break(token)}
+    seen: set[int] = set()
+
+    def once(match: re.Match[str]) -> str:
+        number = int(match[1])
+        if number in breaks and number in seen:
+            return ""
+        seen.add(number)
+        return f"⟦{number}⟧"
+
+    text = MARKER.sub(once, translated)
+    # Breaks with nothing between them, such as an empty line, belong together.
+    groups = [[int(n) for n in MARKER.findall(g)] for g in re.findall(r"⟦\d+⟧(?:\s*⟦\d+⟧)*", protected.text)]
+    groups = [[n for n in group if n in breaks] for group in groups]
+    lost = []
+    for group in filter(None, groups):
+        there = [n for n in group if n in seen]
+        if not there:
+            lost.append(group)
+        elif len(there) < len(group):
+            whole = "".join(f"⟦{n}⟧" for n in group)
+            for n in there[1:]:
+                text = text.replace(f"⟦{n}⟧", "", 1)
+            text = text.replace(f"⟦{there[0]}⟧", whole, 1)
+    if not lost:
+        return text
+    written = re.split(r"\s*\n\s*", text.strip())
+    if len(written) == len(lost) + 1:  # as real line breaks
+        marks = ["".join(f"⟦{n}⟧" for n in group) for group in lost] + [""]
+        return "".join(part + mark for part, mark in zip(written, marks))
+    if len(lost) > max(1, len(groups) // 4):
+        return text
+    for group in lost:
+        marker = f"⟦{group[0]}⟧"
+        wanted = protected.text.index(marker) / len(protected.text) * len(text)
+        ends = [m.end() for m in re.finditer(r"[.!?؟…:](?=\s)", text)]
+        place = min(ends, key=lambda end: abs(end - wanted), default=None)
+        if place is None or abs(place - wanted) > len(text) * 0.15:
+            return text
+        text = text[:place] + "".join(f"⟦{n}⟧" for n in group) + text[place:].lstrip()
+    return text
 
 
 def explain(message: str, protected: Protected) -> str:
     """Rewrites a TagError for a person: markers become the tags they stand for."""
     tokens = protected.tokens
-    return _MARKER.sub(lambda m: tokens[int(m[1])] if int(m[1]) < len(tokens) else m[0], message)
+    return MARKER.sub(lambda m: tokens[int(m[1])] if int(m[1]) < len(tokens) else m[0], message)
 
 
 def check(source: str, target: str, pattern: re.Pattern[str] = DEFAULT) -> None:

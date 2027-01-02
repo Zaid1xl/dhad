@@ -2,18 +2,24 @@
 
 import asyncio
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 
 from . import prompts, quality, ui_terms
-from .protect import Protected, TagError, compile_patterns, explain, protect, restore
+from .parts import paragraphs, sentences
+from .protect import Protected, TagError, compile_patterns, explain, is_break, protect, restore
 from .providers.base import Provider, ProviderError
-from .store import Store, digest
+from .store import GENERAL_GAME, Store, digest
 
 CHUNK_LINES = 30
 CHUNK_CHARS = 6000
-GROUP_CHARS = 60  # the longest line that is translated together with others by a small model
+# For small models: the longest line that is translated together with others, and all of them together.
+GROUP_LINE = 60
+GROUP_CHARS = 400
 # Replies that are worth another try, line by line. After any other error the engine is not usable.
 _UNREADABLE = ("bad_output", "truncated")
+# Parts of long texts that failed elsewhere, so that the next try does not start over.
+_good_parts: dict[str, str] = {}
 
 
 @dataclass
@@ -39,6 +45,10 @@ class Job:
     label: str | None = None  # the Arabic of a menu label, which no engine is asked for
     hint: str = ""  # what kind of label it is
     last: bool = False  # the last attempt, in which a small model answers freely
+    common: list[dict] = field(default_factory=list)  # words Dhad itself has the Arabic for
+    whole: str = ""  # of a part: the text it comes from
+    target: str | None = None  # the Arabic, once it is there
+    done: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 def _mentions(term: str, text: str) -> bool:
@@ -47,7 +57,7 @@ def _mentions(term: str, text: str) -> bool:
 
 def _foreign(job: Job, text: str) -> list[str]:
     """Latin words that the original or the glossary has, such as "HP", are fine."""
-    return quality.foreign(text, [job.line.text, job.line.speaker, *(t["target"] for t in job.terms)])
+    return quality.foreign(text, [job.line.text, job.whole, job.line.speaker, *(t["target"] for t in job.terms)])
 
 
 def _fault(job: Job, text: str) -> tuple[str, str] | None:
@@ -60,6 +70,14 @@ def _fault(job: Job, text: str) -> tuple[str, str] | None:
     if quality.untranslated(source, text):
         return "foreign", "it was not translated"
     return None
+
+
+def _outdated(job: Job, saved: str, pattern) -> bool:
+    """Saved before Dhad checked for this fault, or before it knew that something in the text is a tag."""
+    arabic = protect(saved, pattern)
+    lost = Counter(t for t in job.protected.tokens if not is_break(t)) - Counter(arabic.tokens)
+    # The parts of a long text were checked one by one.
+    return bool(lost) or (len(paragraphs(job.protected)) == 1 and _fault(job, arabic.text) is not None)
 
 
 def _hint(job: Job) -> str:
@@ -79,18 +97,63 @@ def _hint(job: Job) -> str:
 
 
 def small_groups(jobs: list[Job], together: int) -> list[list[Job]]:
-    """For small models: short plain lines a few at a time, and all others alone."""
+    """For small models: short lines together, also when others stand between them, and all others alone.
+    The longest come first, so that no long one is left over when the rest is done."""
     groups: list[list[Job]] = []
-    open_ = False
+    open_: dict[str, list[Job]] = {}  # the one being filled for each kind of label
     for job in jobs:
-        plain = not (job.protected.tokens or job.line.speaker or job.line.context or job.terms)
-        plain = plain and len(job.line.text) <= GROUP_CHARS
-        if plain and open_ and len(groups[-1]) < together and groups[-1][0].hint == job.hint:
-            groups[-1].append(job)
+        alone = job.line.speaker or job.line.context or any(map(is_break, job.protected.tokens))
+        if alone or len(job.line.text) > GROUP_LINE:
+            groups.append([job])
             continue
-        groups.append([job])
-        open_ = plain
-    return groups
+        group = open_.get(job.hint)
+        if not group or len(group) >= together or _letters(group) + len(job.line.text) > GROUP_CHARS:
+            groups.append(group := [])
+            open_[job.hint] = group
+        group.append(job)
+    return sorted(groups, key=_letters, reverse=True)
+
+
+def _letters(jobs: list[Job]) -> int:
+    return sum(len(job.line.text) for job in jobs)
+
+
+def _part(job: Job, text: str, pattern) -> Job | str:
+    """One part of a long text, or the text itself when there is nothing to translate in it."""
+    protected = protect(text, pattern)
+    if not protected.translatable or stays(text, protected.text, job.terms):
+        return text
+    terms = [t for t in job.terms if _mentions(t["source"], f"{job.line.speaker}\n{text}")]
+    key = digest(job.key, text)
+    line = Line(text, job.line.speaker, job.line.context)
+    common = ui_terms.common(protected.text, terms) if job.common else []
+    return Job(line, protected, terms, key, key, common=common, whole=job.whole or job.line.text)
+
+
+def in_parts(jobs: list[Job], pattern) -> tuple[list[Job], list[tuple[Job, list[Job | str]]]]:
+    """What a small model is asked for, and the long texts to put together from it afterwards. A
+    paragraph that several texts share is asked for once."""
+    asked: list[Job] = []
+    wholes = []
+    shared: dict[str, Job] = {}
+    for job in jobs:
+        texts = paragraphs(job.protected)
+        if len(texts) == 1:
+            asked.append(job)
+            continue
+        parts: list[Job | str] = []
+        for n, text in enumerate(texts):
+            part = text if n % 2 else _part(job, text, pattern)
+            if isinstance(part, Job) and not part.line.speaker and not part.line.context:
+                known = shared.setdefault(text, part)
+                if known is part:
+                    asked.append(part)
+                part = known
+            elif isinstance(part, Job):
+                asked.append(part)
+            parts.append(part)
+        wholes.append((job, parts))
+    return asked, wholes
 
 
 def chunks_of(jobs: list[Job]) -> list[list[Job]]:
@@ -140,7 +203,9 @@ def plan(
             key = digest(line_key, "label", label)
         else:
             key = digest(line_key, engine, model, used, *before, *([{"hint": hint}] if hint else []))
-        job = jobs.setdefault(key, Job(line, protected, terms, key, line_key, label=label, hint=hint))
+        # Not in the key either: a saved line is not worth less because Dhad learned a word.
+        common = ui_terms.common(protected.text, terms)
+        job = jobs.setdefault(key, Job(line, protected, terms, key, line_key, label=label, hint=hint, common=common))
         job.slots.append(slot)
         planned.append(job)
     return planned
@@ -159,6 +224,26 @@ def refresh_labels(store: Store) -> int:
                 changes.append((target, row["id"]))
     store.correct(changes)
     return len(changes)
+
+
+def keep_for_general(store: Store, game_id: int) -> None:
+    """Before a game is deleted: its saved translations go to the general one, with the keys they would
+    have there, so that the same lines are found again."""
+    general = store.game(GENERAL_GAME)
+    groups: dict[tuple, list[dict]] = {}
+    for row in store.translations(game_id, "", -1, 0)["rows"]:
+        groups.setdefault((row["provider"], row["model"], row["style"]), []).append(row)
+    moved = []
+    for (engine, model, style), rows in groups.items():
+        lines = [Line(row["source"], row["speaker"], row["context"]) for row in rows]
+        for row, job in zip(rows, plan(store, engine, model, general, style, lines)):
+            if job:
+                moved.append({"id": row["id"], "edited": row["edited"], "key": job.key, "line_key": job.line_key})
+    store.move_translations(moved)
+
+
+def forget_parts() -> None:
+    _good_parts.clear()
 
 
 def request_for(chunk: list[Job], history: list[dict] | None = None) -> str:
@@ -180,7 +265,7 @@ def request_for(chunk: list[Job], history: list[dict] | None = None) -> str:
             if job.last:
                 entry["last"] = True
         request.append(entry)
-        terms.update({t["id"]: t for t in job.terms})
+        terms.update({t["id"]: t for t in [*job.terms, *job.common]})
     return prompts.user_prompt(request, list(terms.values()), history)
 
 
@@ -245,9 +330,11 @@ async def translate(
             continue
         if job.slots[0] != slot:
             continue  # handled where the line first appeared
+        if not provider.uses_history:
+            job.common = []  # a translation service puts a term in as it is, without the right ending
         hit = store.find(job.key, job.line_key) if not force or keep_edits else None
-        if hit and not hit["edited"] and provider.uses_history and _fault(job, protect(hit["target"], pattern).text):
-            hit = None  # saved before this was checked
+        if hit and not hit["edited"] and provider.uses_history and _outdated(job, hit["target"], pattern):
+            hit = None
         if hit and (not force or hit["edited"]):
             missed = _missed(job.terms, job.line.text, hit["target"])
             for same in job.slots:
@@ -302,8 +389,7 @@ async def translate(
             if job.problem:
                 broken.append(job)
                 continue
-            keep(job, target)
-            report(job.slots)
+            finish(job, target)
         return broken
 
     async def attempt(chunk: list[Job]) -> list[Job]:
@@ -315,24 +401,88 @@ async def translate(
                 job.code, job.problem = error.code, str(error)
             return chunk if error.code in _UNREADABLE else []
 
+    def finish(job: Job, target: str | None) -> None:
+        """None: every attempt failed."""
+        job.target = target
+        job.done.set()
+        if job.whole:
+            return  # `assemble` or `by_sentence` waits for it
+        if target is not None:
+            keep(job, target)
+        else:
+            error = {"code": job.code, "message": explain(job.problem, job.protected)}
+            for slot in job.slots:
+                results[slot] = _result(job.line.text, "error") | {"error": error}
+        report(job.slots)
+
+    def joined(job: Job, parts: list[Job | str]) -> str | None:
+        """The text with its parts in place. None, and the reason in `job`, if one of them failed."""
+        failed = next((part for part in parts if isinstance(part, Job) and part.target is None), None)
+        if failed:
+            job.code, job.problem = failed.code, explain(failed.problem, failed.protected)
+            return None
+        return "".join(part.target if isinstance(part, Job) else part for part in parts)
+
+    async def assemble(job: Job, parts: list[Job | str]) -> None:
+        await asyncio.gather(*(part.done.wait() for part in parts if isinstance(part, Job)))
+        text = joined(job, parts)
+        remember(parts, text is None)
+        finish(job, text)
+
+    def remember(parts: list[Job | str], incomplete: bool) -> None:
+        """If another part failed, the next batch only asks for that one."""
+        if len(_good_parts) > 5000:
+            _good_parts.clear()
+        for part in parts:
+            if isinstance(part, Job) and part.target is not None:
+                if incomplete:
+                    _good_parts[part.key] = part.target
+                else:
+                    _good_parts.pop(part.key, None)
+
+    def recall(part: Job) -> bool:
+        if force or part.key not in _good_parts:
+            return False
+        finish(part, _good_parts[part.key])
+        return True
+
+    async def by_sentence(job: Job, texts: list[str]) -> None:
+        parts = [text if n % 2 else _part(job, text, pattern) for n, text in enumerate(texts)]
+        await asyncio.gather(*(run([part]) for part in parts if isinstance(part, Job) and not recall(part)))
+        text = joined(job, parts)
+        remember(parts, text is None)
+        finish(job, text)
+
+    async def smaller(pending: list[Job], split) -> list[Job]:
+        """A small model that lost its way in a text manages it in parts: first a few sentences at a time,
+        and after another failure one by one. Returns the texts that cannot be split."""
+        found = [(job, split(job.line.text)) for job in pending]
+        await asyncio.gather(*(by_sentence(job, texts) for job, texts in found if len(texts) > 1))
+        return [job for job, texts in found if len(texts) == 1]
+
     async def run(chunk: list[Job]) -> None:
         pending = await attempt(chunk)
+        if small:
+            pending = await smaller(pending, sentences)
         retries = min(1, provider.retries) if live else provider.retries
         for attempt_number in range(1, retries + 1):
             for job in pending:
                 job.last = provider.short_brief and attempt_number == retries
             # Alone, so one difficult line cannot spoil the others, and the hint is about it only.
             pending = sum(await asyncio.gather(*(attempt([job]) for job in pending)), [])
+            if small:
+                pending = await smaller(pending, lambda text: sentences(text, 0))
         for job in chunk:
-            if results[job.slots[0]] is None:
-                error = {"code": job.code, "message": explain(job.problem, job.protected)}
-                for slot in job.slots:
-                    results[slot] = _result(job.line.text, "error") | {"error": error}
-                report(job.slots)
+            if not job.done.is_set():
+                finish(job, None)
 
-    small = provider.together and not live
-    chunks = small_groups(jobs, provider.together) if small else chunks_of(jobs)
-    await asyncio.gather(*(run(chunk) for chunk in chunks))
+    small = provider.together > 0 and not live
+    if not small:
+        await asyncio.gather(*(run(chunk) for chunk in chunks_of(jobs)))
+    else:
+        jobs, wholes = in_parts(jobs, pattern)
+        groups = small_groups([job for job in jobs if not (job.whole and recall(job))], provider.together)
+        await asyncio.gather(*(run(group) for group in groups), *(assemble(*whole) for whole in wholes))
     return [result | {"tags": tags} for result, tags in zip(results, tokens)]
 
 

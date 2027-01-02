@@ -22,7 +22,7 @@ from .ollama_setup import OllamaSetup
 from .protect import TagError, check, compile_patterns, protect
 from .providers.base import ProviderError
 from .store import GENERAL_GAME, Store
-from .translator import Line, translate
+from .translator import Line, keep_for_general, translate
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 ProviderName = Literal["free", "offline", "claude", "openai", "gemini", "ollama"]
@@ -297,9 +297,11 @@ def create_app(
         return store.save_game(body.model_dump(), game_id)
 
     @app.delete("/api/games/{game_id}", status_code=204)
-    async def delete_game(game_id: int):
+    async def delete_game(game_id: int, keep_translations: bool = False):
         if game_id == GENERAL_GAME:
             raise fail(409, "protected_game")
+        if keep_translations:
+            keep_for_general(store, game_id)
         store.delete_game(game_id)
 
     @app.get("/api/games/{game_id}/glossary")

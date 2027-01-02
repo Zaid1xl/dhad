@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from taarib import prompts
+from taarib.parts import sentences
 from taarib.providers.base import ProviderError
 from taarib.providers.claude import ClaudeProvider
 from taarib.providers.gemini import GeminiProvider
@@ -145,7 +146,7 @@ def ollama(monkeypatch, answer, lines, **payload):
 
 
 def test_ollama_gets_one_text_at_a_time_and_simple_markers(monkeypatch):
-    lines = [{"text": "Open ⟦0⟧"}, {"text": "Quit"}]
+    lines = [{"text": "Open ⟦0⟧", "speaker": "Kael"}, {"text": "Quit"}]
     texts, sent, usage = ollama(monkeypatch, lambda text, _: text.replace("Open", "افتح"), lines)
     assert texts == ["افتح ⟦0⟧", "Quit"]
     assert sorted(b["messages"][-1]["content"] for b in sent) == ["Open {0}", "Quit"]
@@ -155,15 +156,30 @@ def test_ollama_gets_one_text_at_a_time_and_simple_markers(monkeypatch):
 
 def test_ollama_translates_short_plain_lines_together(monkeypatch):
     lines = [{"text": "Quit"}, {"text": "New game"}, {"text": "Stay close"}]
-    answer = "1| خروج\n2| لعبة جديدة\n3| ابق قريبًا"
+    answer = '{"1": "خروج", "2": "لعبة جديدة", "3": "ابق قريبا"}'
     texts, sent, _ = ollama(monkeypatch, lambda *_: answer, lines)
-    assert texts == ["خروج", "لعبة جديدة", "ابق قريبًا"]
+    assert texts == ["خروج", "لعبة جديدة", "ابق قريبا"]
     assert [b["messages"][-1]["content"] for b in sent] == ["1| Quit\n2| New game\n3| Stay close"]
+
+
+def test_each_text_of_a_list_is_held_to_its_own_pattern(monkeypatch):
+    lines = [{"text": "Hold ⟦0⟧", "markers": {"⟦0⟧": "[InteractAction]"}}, {"text": 'Say "Vault"'}]
+
+    def answer(text, body):
+        assert text == "1| Hold {0}\n2| Say «Vault»"
+        assert 'Translate "Vault" as "القبو".' in json.dumps(body["messages"], ensure_ascii=False).replace("\\", "")
+        held = body["format"]["properties"]
+        assert re.search(held["1"]["pattern"], "اضغط {0}") and not re.search(held["1"]["pattern"], "اضغط")
+        assert not re.search(held["2"]["pattern"], "قل 你好") and body["format"]["required"] == ["1", "2"]
+        return '{"1": "اضغط {0}", "2": "قل «القبو»"}'
+
+    texts, sent, _ = ollama(monkeypatch, answer, lines, glossary=[{"term": "Vault", "arabic": "القبو"}])
+    assert texts == ["اضغط ⟦0⟧", 'قل "القبو"'] and len(sent) == 1
 
 
 def test_ollama_hears_what_kind_of_label_a_text_is(monkeypatch):
     lines = [{"text": "Sprint", "hint": "a setting in the options menu"}, {"text": "Look up", "hint": "a setting in the options menu"}]
-    texts, [body], _ = ollama(monkeypatch, lambda *_: "1| الركض\n2| النظر لأعلى", lines)
+    texts, [body], _ = ollama(monkeypatch, lambda *_: '{"1": "الركض", "2": "النظر لأعلى"}', lines)
     assert texts == ["الركض", "النظر لأعلى"]
     assert body["messages"][-1]["content"] == "1| Sprint\n2| Look up"  # the hint stands before it
     assert "a setting in the options menu" in json.dumps(body["messages"][-3:-1])
@@ -174,9 +190,9 @@ def test_ollama_hears_what_kind_of_label_a_text_is(monkeypatch):
 @pytest.mark.parametrize(
     "answer",
     [
-        "1| خروج\n2| لعبة جديدة",  # one is missing
-        "1| خروج\n3| لعبة\n2| ابق",  # out of order
-        "1| خروج\n2| لعبة\n3| ابق\n4| هنا",
+        '{"1": "خروج", "2": "لعبة جديدة"}',  # one is missing
+        '{"1": "خروج", "2": "لعبة',
+        '["خروج", "لعبة", "ابق"]',
         "خروج\nلعبة جديدة\nابق قريبًا",
         "1| خروج لعبة\n\n2|\n3| ابق",
         {"message": {"content": "1| خروج"}, "done_reason": "length"},
@@ -240,9 +256,15 @@ def test_ollama_takes_a_free_answer_when_the_pattern_traps_it(monkeypatch):
 
     texts, sent, _ = ollama(monkeypatch, answer, [{"text": LONG}])
     assert texts == ["قال القبطان شيئا"] and ["format" in b for b in sent] == [True, False]
-    # And the last attempt does not use the pattern at all.
-    _, sent, _ = ollama(monkeypatch, answer, [{"text": LONG, "fix": "x", "last": True}])
+    # The last attempt starts without it, and only comes back to it when that did not work out either.
+    _, sent, _ = ollama(monkeypatch, lambda *_: ARABIC, [{"text": LONG, "fix": "x", "last": True}])
     assert sent and not any("format" in b for b in sent)
+
+    def lost(_, body):
+        return json.dumps({"arabic": ARABIC}) if "format" in body else ARABIC + " 船长"
+
+    texts, sent, _ = ollama(monkeypatch, lost, [{"text": LONG, "fix": "x", "last": True}])
+    assert "船长" not in texts[0] and texts[0].startswith("قال القبطان") and ["format" in b for b in sent] == [False, True]
 
 
 def test_pattern_allows_names_and_signs_but_no_diacritics():
@@ -257,7 +279,7 @@ def test_long_texts_are_retried_in_parts(monkeypatch):
     text = "The storm is close. Stay inside the base. " * 6
     _, sent, _ = ollama(monkeypatch, lambda *_: '{"arabic": "العاصفة قريبة جدا منا الآن فابق في داخل القاعدة ولا تخرج منها أبدا حتى تهدأ"}', [{"text": text, "fix": "x"}])
     assert len(sent) == 2 and all(b["messages"][-1]["content"].endswith(".") for b in sent)
-    assert ollama_module._sentences("Mr. bones. " * 3) == [("Mr. bones. " * 3).strip()]
+    assert sentences("Mr. bones. " * 3) == ["Mr. bones. " * 3]
 
 
 def test_ollama_stopping_a_runaway_answer_is_no_reason_to_give_up(monkeypatch):

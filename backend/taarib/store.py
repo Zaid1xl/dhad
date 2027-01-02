@@ -355,6 +355,23 @@ class Store:
             (game_id, game_id, 0 if keep_edited else 1),
         ).rowcount
 
+    def move_translations(self, rows: list[dict]) -> None:
+        """[{"id", "key", "line_key", "edited"}]: to the general game. One that is there already stays,
+        unless this one was corrected by hand."""
+        self.db.execute("BEGIN")
+        try:
+            for row in rows:
+                if row["edited"]:
+                    self.db.execute("DELETE FROM translations WHERE key = ? AND edited = 0", (row["key"],))
+                self.db.execute(
+                    "UPDATE OR IGNORE translations SET game_id = ?, key = ?, line_key = ? WHERE id = ?",
+                    (GENERAL_GAME, row["key"], row["line_key"], row["id"]),
+                )
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+        self.db.execute("COMMIT")
+
     # Usage
 
     def add_usage(self, provider: str, model: str, usage: dict) -> None:

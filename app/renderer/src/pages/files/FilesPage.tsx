@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api";
 import type { PageProps } from "../../App";
 import { toProblem, useText } from "../../strings";
-import { ConfirmButton, PageHead, Problem, type ProblemInfo } from "../../ui";
+import { ConfirmDialog, PageHead, Problem, type ProblemInfo } from "../../ui";
 import { FontsTab } from "./FontsTab";
 import { InstallTab } from "./InstallTab";
 import { TextTab } from "./TextTab";
@@ -31,6 +31,7 @@ function Home(props: PageProps & { shown: boolean; open: (project: Project) => v
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [problem, setProblem] = useState<ProblemInfo | null>(null);
   const [busy, setBusy] = useState(false);
+  const [leaving, setLeaving] = useState<ProjectSummary | null>(null);
 
   const attempt = useCallback(async (action: () => Promise<void>) => {
     setBusy(true);
@@ -96,22 +97,48 @@ function Home(props: PageProps & { shown: boolean; open: (project: Project) => v
                   >
                     {t("open")}
                   </button>
-                  <ConfirmButton
-                    label={t("files_forget")}
-                    onConfirm={() =>
-                      void attempt(async () => {
-                        await api("DELETE", `/files/projects/${project.id}`);
-                        setProjects(await api<ProjectSummary[]>("GET", "/files/projects"));
-                      })
-                    }
-                  />
+                  <button type="button" className="quiet" disabled={busy} onClick={() => setLeaving(project)}>
+                    {t("files_forget")}
+                  </button>
                 </div>
               </li>
             ))}
           </ul>
         </>
       )}
+      {leaving && (
+        <Forget
+          project={leaving}
+          onClose={() => setLeaving(null)}
+          onConfirm={(translations) =>
+            void attempt(async () => {
+              await api("DELETE", `/files/projects/${leaving.id}?forget=${translations}`);
+              setProjects(await api<ProjectSummary[]>("GET", "/files/projects"));
+            })
+          }
+        />
+      )}
     </>
+  );
+}
+
+function Forget(props: { project: ProjectSummary; onConfirm: (translations: boolean) => void; onClose: () => void }) {
+  const { t } = useText();
+  const [translations, setTranslations] = useState(false);
+  return (
+    <ConfirmDialog
+      title={t("files_forget_title", { name: props.project.name })}
+      action={t("remove")}
+      onConfirm={() => props.onConfirm(translations)}
+      onClose={props.onClose}
+    >
+      <p>{t("files_forget_text")}</p>
+      <label className="check">
+        <input type="checkbox" checked={translations} onChange={(e) => setTranslations(e.target.checked)} />
+        {t("files_forget_translations")}
+      </label>
+      <small>{t("files_forget_kept")}</small>
+    </ConfirmDialog>
   );
 }
 

@@ -66,6 +66,42 @@ def test_unpaired_tags_do_not_block():
     assert restore("⟦1⟧ج⟦2⟧ أ⟦0⟧ب", locked) == "<b>ج</b> أ<br>ب"
 
 
+ARTICLE = "First part. {0}\n\n1. Second part.\nThird part.\n\nFourth part.\n\nLast part."
+
+
+@pytest.mark.parametrize("reply, arabic", [
+    ("أ. ⟦0⟧⟦1⟧⟦2⟧1. ب.⟦3⟧ج.⟦4⟧⟦5⟧د.⟦6⟧⟦7⟧ه.", "أ. {0}\n\n1. ب.\nج.\n\nد.\n\nه."),
+    ("أ. ⟦0⟧⟦1⟧1. ب.⟦3⟧ج.⟦5⟧د.⟦6⟧⟦7⟧ه.", "أ. {0}\n\n1. ب.\nج.\n\nد.\n\nه."),  # halves of empty lines lost
+    ("أ. ⟦0⟧⟦1⟧⟦2⟧1. ب.⟦3⟧ج.⟦4⟧⟦5⟧⟦5⟧د.⟦6⟧⟦7⟧⟦3⟧ه.", "أ. {0}\n\n1. ب.\nج.\n\nد.\n\nه."),  # doubled
+    ("أ. ⟦0⟧\n\n1. ب.\nج.\n\nد.\n\nه.", "أ. {0}\n\n1. ب.\nج.\n\nد.\n\nه."),  # written as line breaks
+])  # fmt: skip
+def test_lost_line_breaks_are_put_back(reply, arabic):
+    assert restore(reply, protect(ARTICLE)) == arabic
+
+
+def test_one_lost_line_break_goes_to_the_nearest_sentence():
+    locked = protect("The storm is very close now. Stay here.\nDo not open the door to anyone.")
+    assert restore("العاصفة قريبة جدا الآن. ابق هنا. لا تفتح الباب لأحد أبدا.", locked).split("\n") == [
+        "العاصفة قريبة جدا الآن. ابق هنا.", "لا تفتح الباب لأحد أبدا.",
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("reply", [
+    "أ.⟦1⟧⟦2⟧1. ب.⟦3⟧ج.⟦4⟧⟦5⟧د.⟦6⟧⟦7⟧ه.",  # the variable is missing
+    "أ. ⟦0⟧⟦0⟧⟦1⟧⟦2⟧1. ب.⟦3⟧ج.⟦4⟧⟦5⟧د.⟦6⟧⟦7⟧ه.",
+    "أ. ⟦0⟧ ب. ج. د. ه.",  # no paragraphs at all
+    "أ. ⟦0⟧⟦1⟧⟦2⟧1. ب.⟦3⟧ج.⟦4⟧⟦5⟧د.⟦6⟧⟦7⟧ه.⟦8⟧",
+])  # fmt: skip
+def test_anything_more_is_still_rejected(reply):
+    with pytest.raises(TagError):
+        restore(reply, protect(ARTICLE))
+
+
+def test_button_names_are_locked():
+    assert protect("Pin ([InventoryActionSecondary])").tokens == ("[InventoryActionSecondary]",)
+    assert protect("[Collector leviathan roar] [laughing] [Redacted]").tokens == ()
+
+
 def test_manual_edit_check():
     check("Hi {0}", "أهلًا {0}")
     with pytest.raises(TagError, match=r"missing \{0\}"):

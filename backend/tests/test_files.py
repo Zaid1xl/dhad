@@ -524,6 +524,40 @@ def test_compass_from_an_earlier_version_gets_its_letters_back(api, fake, tmp_pa
     assert (written["North"], written["West"], written["East"]) == ("NE", "SW", "ق")
 
 
+def test_start_over(api, fake, tmp_path):  # noqa: F811
+    texts = {"a": "The reactor is cold", "b": "Mine is warm", "c": "Left out here", "code": "sword_01"}
+    project, file = menu(api, tmp_path, texts)
+    batch(api, project)
+    found = {r["source"]: r for r in rows(api, file["id"])}
+    ok(api.patch(f"/api/files/strings/{found['Mine is warm']['id']}", json={"target": "خاصتي"}))
+    ok(api.patch(f"/api/files/strings/{found['Left out here']['id']}", json={"included": False}))
+    ok(api.post("/api/translate", json={"lines": [{"text": "From another game"}]}))
+    ok(post(api, project, "install"))
+    view = ok(api.delete(f"/api/files/projects/{project}/translations"))
+    assert view["files"][0]["done"] == 0 and view["files"][0]["strings"] == 2 and view["files"][0]["state"] == "outdated"
+    assert ok(api.get("/api/files/job")) is None
+    assert {r["source"]: (r["status"], r["target"]) for r in rows(api, file["id"])} == {
+        "The reactor is cold": ("new", ""), "Mine is warm": ("new", ""),
+    }  # fmt: skip
+    assert "Left out here" in {r["source"] for r in rows(api, file["id"], only="excluded")}
+    assert [r["source"] for r in ok(api.get("/api/memory"))["rows"]] == ["From another game"]
+    asked = len(fake.requests)
+    assert batch(api, project)["done"] == 2 and len(fake.requests) > asked  # really from the start
+
+
+@pytest.mark.parametrize("forget", [False, True])
+def test_a_removed_game_keeps_its_translations_unless_told_otherwise(api, fake, tmp_path, forget):  # noqa: F811
+    project, _ = menu(api, tmp_path, {"a": "The reactor is cold"})
+    batch(api, project)
+    asked = len(fake.requests)
+    ok(api.delete(f"/api/files/projects/{project}?forget={forget}"))
+    assert ok(api.get("/api/memory"))["total"] == (0 if forget else 1)
+    project = ok(api.post("/api/files/folder", json={"path": str(tmp_path / "m")}))["id"]
+    add(api, project, "English.json")
+    batch(api, project)
+    assert len(fake.requests) == asked + forget
+
+
 def test_only_the_kind_of_a_label_reaches_the_engine(api, fake, tmp_path):  # noqa: F811
     project, _ = menu(api, tmp_path, {"SeamothMenu_Hull": "Hull upgrades", "Hull": "The hull is broken"})
     batch(api, project)

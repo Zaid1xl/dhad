@@ -226,6 +226,67 @@ def test_standard_terms_of_games_are_known(text):
     assert ui_terms.label(text) and ui_terms.label(text.upper()) == ui_terms.label(text)
 
 
+# Words Dhad knows inside a sentence
+
+
+@pytest.mark.parametrize("text, arabic", [
+    ("Shaders", "المظلّلات"), ("SHADER", "مظلّل"), ("Shading", "التظليل"), ("Viral", "فيروسي"), ("Co-op", "اللعب التعاوني"),
+    ("Host Multiplayer", "استضافة لعب جماعي"), ("Single-player", "اللعب الفردي"), ("Early Access", "الوصول المبكر"),
+])  # fmt: skip
+def test_new_labels(text, arabic):
+    assert ui_terms.label(text) == arabic
+
+
+@pytest.mark.parametrize("text, found", [
+    ("Loading Shaders... ⟦0⟧", {"Shaders": "المظلّلات"}),
+    ("Caution. VIRAL bloom.", {"VIRAL": "فيروسي"}),
+    ("'Host multiplayer' or single-player", {"Host multiplayer": "استضافة لعب جماعي", "single-player": "اللعب الفردي"}),
+    ("Ray-tracing lowers the frame rate", {"Ray-tracing": "تتبع الأشعة", "frame rate": "معدل الإطارات"}),
+    ("Retroviral. Shadersmith.", {}), ("The guards at the checkpoint", {}), ("Trees shading the path", {}),
+    ("60 FPS", {}), ("The chicken coop", {}), ("Play the tape, then go back", {}),
+])  # fmt: skip
+def test_common_words_in_a_sentence(text, found):
+    assert {t["source"]: t["target"] for t in ui_terms.common(text)} == found
+
+
+def test_own_glossary_goes_before_common_words():
+    text = "Viral Bloom broke the shaders in multiplayer"
+    own = [{"source": "viral bloom", "target": "الإزهار"}, {"source": "Shaders", "target": "الشيدرز"}]
+    assert [t["source"] for t in ui_terms.common(text, own)] == ["multiplayer"]
+
+
+def test_common_words_are_sent_only_with_texts_that_have_them(api, fake):  # noqa: F811
+    run(api, "The reactor is cold")
+    assert "glossary" not in fake.requests[0]  # not one letter more than before
+    [line] = run(api, "Viral bloom ahead")
+    assert fake.requests[1]["glossary"] == [{"term": "Viral", "arabic": "فيروسي"}]
+    assert line["missed_terms"] == []  # the user never agreed on it, so it is nothing to check
+
+
+def test_common_words_are_not_for_translation_services(api, fake):  # noqa: F811
+    fake.uses_history = False  # they would put the word in as it is
+    run(api, "Viral bloom ahead")
+    assert "glossary" not in fake.requests[0]
+
+
+def test_common_words_reach_the_right_paragraph(api, fake):  # noqa: F811
+    fake.short_brief, fake.together, fake.reply = True, 12, lambda _: "نص"
+    run(api, "Viral bloom ahead.\n\nThe reactor is cold.")
+    sent = {n["text"]: [t["term"] for t in r.get("glossary", [])] for r in fake.requests for n in r["lines"]}
+    assert set(sent) == {"Viral bloom ahead.", "The reactor is cold."} and ["Viral"] in sent.values()
+
+
+def test_an_update_with_new_words_leaves_glossary_and_saved_lines_alone(api, fake, monkeypatch):  # noqa: F811
+    api.post("/api/games/1/glossary", json={"source": "Shaders", "target": "الشيدرز"})
+    before = api.get("/api/games/1/glossary").json()
+    with monkeypatch.context() as older:
+        older.setattr("taarib.ui_terms.common", lambda *_: [])
+        [line] = run(api, "Viral bloom ahead")
+    assert run(api, "Viral bloom ahead")[0] == line | {"status": "cached"}
+    assert run(api, "Shaders")[0]["text"] == "الشيدرز"
+    assert api.get("/api/games/1/glossary").json() == before and len(fake.requests) == 1
+
+
 def test_saved_labels_get_the_arabic_of_today(tmp_path):
     store = Store(tmp_path / "t.db")
     saga = store.db.execute("INSERT INTO games (name) VALUES ('Saga') RETURNING id").fetchone()["id"]
@@ -338,10 +399,13 @@ def test_only_short_plain_lines_share_a_request():
         return SimpleNamespace(line=line, protected=SimpleNamespace(tokens=tokens), terms=[], hint=hint)
 
     jobs = [job(str(n)) for n in range(8)] + [job("{0}", ("x",)), job("a"), job("b"), job("c", speaker="Kael"), job("x" * 99)]
-    assert [len(g) for g in small_groups(jobs, 6)] == [6, 2, 1, 2, 1, 1]
-    assert [j for g in small_groups(jobs, 6) for j in g] == jobs
+    groups = small_groups(jobs, 6)
+    assert sorted(map(len, groups)) == [1, 1, 5, 6]  # others between them do not end a group
+    assert groups[0] == [jobs[-1]] and {id(j) for g in groups for j in g} == {id(j) for j in jobs}
+    assert [len(g) for g in small_groups([job("x" * 50) for _ in range(9)], 12)] == [8, 1]
+    assert [len(g) for g in small_groups([job("a\nb", ("\n",)), job("a")], 12)] == [1, 1]
     mixed = [job("a"), job("b", hint="menu"), job("c", hint="menu"), job("d")]
-    assert [len(g) for g in small_groups(mixed, 6)] == [1, 2, 1]  # one note for the whole group
+    assert [len(g) for g in small_groups(mixed, 6)] == [2, 2]  # one note for the whole group
 
 
 # Time left

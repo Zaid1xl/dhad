@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type Game, GENERAL_GAME, isReady, type Settings } from "../../api";
 import { toProblem, useText } from "../../strings";
-import { Advanced, ConfirmButton, Field, FilePath, GameSelect, Problem, type ProblemInfo } from "../../ui";
+import { Advanced, ConfirmButton, ConfirmDialog, Field, FilePath, GameSelect, Problem, type ProblemInfo } from "../../ui";
 import { Editor } from "./Editor";
 import { isCurrent, outcomeOf, startLabel } from "./outcome";
 import { allChosen, failedFirst, toggleAll } from "./review";
@@ -12,7 +12,7 @@ type Props = TabProps & {
   setSettings: (settings: Settings) => void;
   games: Game[];
   job: Job | null;
-  onStarted: (job: Job) => void;
+  onStarted: (job: Job | null) => void;
   openLive: () => void;
 };
 
@@ -21,9 +21,11 @@ export function TextTab(props: Props) {
   const { project, act, busy, job } = props;
   const [open, setOpen] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
+  const [wiping, setWiping] = useState(false);
   const path = `/files/projects/${project.id}`;
   const running = job?.status === "running";
   const file = project.files.find((f) => f.id === open);
+  const translated = project.files.reduce((sum, f) => sum + f.done, 0);
 
   if (file) {
     return <Editor key={file.id} {...{ file, act }} version={job ? job.done + job.errors : 0} onClose={() => setOpen(null)} />;
@@ -73,7 +75,28 @@ export function TextTab(props: Props) {
       </ul>
       <div className="actions">
         <button type="button" disabled={running} onClick={() => setAdding(true)}>{t("files_add")}</button>
+        {translated > 0 && (
+          <button type="button" className="quiet" disabled={busy || running} onClick={() => setWiping(true)}>
+            {t("files_start_over")}
+          </button>
+        )}
       </div>
+      {wiping && (
+        <ConfirmDialog
+          title={t("files_start_over_title", { name: project.name })}
+          action={t("files_start_over_confirm")}
+          onConfirm={() =>
+            void act(async () => {
+              await api("DELETE", `${path}/translations`);
+              props.onStarted(null); // the result of the last batch is no longer true
+            })
+          }
+          onClose={() => setWiping(false)}
+        >
+          <p>{t("files_start_over_text", { count: n(translated) })}</p>
+          {project.installed.length > 0 && <p>{t("files_start_over_game")}</p>}
+        </ConfirmDialog>
+      )}
 
       <Advanced>
         <Field label={t("game")} hint={t("files_game_hint")}>

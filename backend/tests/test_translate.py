@@ -215,6 +215,80 @@ def test_games(api):
     assert api.get("/api/memory").json()["total"] == 0
 
 
+def test_translations_of_a_deleted_game_can_be_kept(api, fake):
+    game = api.post("/api/games", json={"name": "X"}).json()["id"]
+    first, mine, _ = run(api, "Hello there", "Mine", "Both", game_id=game)
+    api.patch(f"/api/memory/{mine['id']}", json={"target": "لي"})
+    run(api, "Both")
+    api.delete(f"/api/games/{game}?keep_translations=true")
+    page = api.get("/api/memory?game_id=1").json()
+    assert sorted(r["source"] for r in page["rows"]) == ["Both", "Hello there", "Mine"]
+    asked = len(fake.requests)
+    again = run(api, "Hello there", "Mine", "Both")
+    assert [r["status"] for r in again] == ["cached"] * 3 and len(fake.requests) == asked
+    assert again[0]["text"] == first["text"] and again[1]["text"] == "لي"
+
+
+def test_a_saved_text_that_lost_a_tag_is_asked_for_again(api, fake, monkeypatch):
+    with monkeypatch.context() as before:
+        before.setattr("taarib.translator.compile_patterns", lambda _: re.compile(r"\{\d\}"))  # as it was once
+        fake.reply = lambda _: "اضغط [زر]"
+        run(api, "Press [InteractAction]")
+    fake.reply = lambda _: "اضغط ⟦0⟧"
+    [line] = run(api, "Press [InteractAction]")
+    assert line["text"] == "اضغط [InteractAction]" and len(fake.requests) == 2
+
+
+# Long texts and small models
+
+
+@pytest.fixture
+def small(fake):
+    fake.short_brief, fake.together = True, 12
+    return fake
+
+
+ARTICLE = (
+    "*Symphon amphora*. A sponge that makes air.\n\n1. Structure\nIt pumps air, not water. Use {0} to look.\n \n"
+    "2. Glow\nIts light is blue.\n\nAssessment: do not\ntouch it."
+)
+
+
+def test_only_the_bad_paragraph_is_asked_for_again(api, small):
+    def answer(line):
+        good = "ترجمة" + "".join(f" ⟦{n}⟧" for n in range(line["text"].count("⟦")))
+        return "光" if line["text"].startswith("Its light") and not small.fixed else good
+
+    small.fixed, small.reply = False, answer
+    [line] = run(api, ARTICLE)
+    assert line["error"]["code"] == "foreign"
+    texts = [n["text"] for r in small.requests for n in r["lines"]]
+    assert texts.count("Its light is blue.") == 3 and texts.count("Structure") == 1
+    assert "Assessment: do not⟦0⟧touch it." in texts  # one sentence over two lines
+    small.fixed, small.requests = True, []
+    [line] = run(api, ARTICLE)
+    assert line["status"] == "translated" and [n["text"] for r in small.requests for n in r["lines"]] == ["Its light is blue."]
+    assert line["text"] == (
+        "ترجمة\n\n1. ترجمة\nترجمة {0}\n \n2. ترجمة\nترجمة\n\nترجمة \n"
+    )
+    assert run(api, ARTICLE)[0]["status"] == "cached"
+
+
+def test_a_part_that_keeps_failing_is_asked_for_sentence_by_sentence(api, small):
+    small.reply = lambda line: "海" if line["text"].count(". ") else "نص."
+    [line] = run(api, "*Symphon amphora*. A sponge that makes air. It is blue.")
+    assert line["text"] == "نص. نص. نص." and line["status"] == "translated"
+    small.reply = lambda line: "海" if "sponge" in line["text"] else "نص"
+    assert run(api, "*Symphon minor*. A sponge. It is blue.")[0]["error"]["code"] == "foreign"
+
+
+def test_a_paragraph_that_texts_share_is_asked_for_once(api, small):
+    small.reply = lambda _: "نص"
+    run(api, "One thing.\nAwait further updates.", "Another thing.\nAwait further updates.")
+    texts = [n["text"] for r in small.requests for n in r["lines"]]
+    assert sorted(texts) == ["Another thing.", "Await further updates.", "One thing."]
+
+
 def test_clear_keeps_manual_edits(api):
     row = run(api, "One", "Two")[0]["id"]
     api.patch(f"/api/memory/{row}", json={"target": "واحد"})

@@ -3,7 +3,7 @@ import { api, GENERAL_GAME, type Game, type GameDraft, type Term, type TermDraft
 import type { PageProps } from "../App";
 import { Memory } from "./Memory";
 import { toProblem, useText } from "../strings";
-import { Advanced, Choice, ConfirmButton, Field, Problem, type ProblemInfo, STYLES } from "../ui";
+import { Advanced, Choice, ConfirmButton, ConfirmDialog, Field, Problem, type ProblemInfo, STYLES } from "../ui";
 
 const NEW_GAME: GameDraft = { name: "", style: "novel", notes: "", tag_patterns: [] };
 const NEW_TERM: TermDraft = { source: "", target: "", kind: "character", gender: "", notes: "" };
@@ -79,6 +79,8 @@ function GameForm(props: {
   const [draft, setDraft] = useState<GameDraft>(game ?? NEW_GAME);
   const [patterns, setPatterns] = useState(draft.tag_patterns.join("\n"));
   const [saved, setSaved] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [translations, setTranslations] = useState(false); // delete them too
   const [problem, setProblem] = useState<ProblemInfo | null>(null);
 
   function change(values: Partial<GameDraft>) {
@@ -169,20 +171,29 @@ function GameForm(props: {
       <div className="actions">
         <button className="primary">{saved ? t("saved") : t("save")}</button>
         {game && game.id !== GENERAL_GAME && (
-          <>
-            <ConfirmButton
-              label={t("delete_game")}
-              onConfirm={() =>
-                attempt(async () => {
-                  await api("DELETE", `/games/${game.id}`);
-                  await props.onDeleted();
-                })
-              }
-            />
-            <small>{t("delete_game_hint")}</small>
-          </>
+          <button type="button" className="quiet" onClick={() => setDeleting(true)}>{t("delete_game")}</button>
         )}
       </div>
+      {deleting && game && (
+        <ConfirmDialog
+          title={t("delete_game_title", { name: game.name })}
+          action={t("delete")}
+          onConfirm={() =>
+            void attempt(async () => {
+              await api("DELETE", `/games/${game.id}?keep_translations=${!translations}`);
+              await props.onDeleted();
+            })
+          }
+          onClose={() => setDeleting(false)}
+        >
+          <p>{t("delete_game_text")}</p>
+          <label className="check">
+            <input type="checkbox" checked={translations} onChange={(e) => setTranslations(e.target.checked)} />
+            {t("delete_game_translations")}
+          </label>
+          <small>{t("delete_game_kept")}</small>
+        </ConfirmDialog>
+      )}
     </form>
   );
 }

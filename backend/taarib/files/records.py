@@ -69,6 +69,25 @@ class Records:
             "UPDATE project_files SET revision = revision + 1 WHERE project_id = ?", (project_id,)
         )
 
+    def forget_translations(self, project_id: int) -> None:
+        """Deletes what is saved for the strings of a project, corrections by hand included, and starts
+        the strings over. Those the user left out stay left out."""
+        own = "SELECT id FROM project_files WHERE project_id = :id"
+        args = {"id": project_id}
+        with self.together():
+            self._db.execute(
+                f"DELETE FROM translations WHERE id IN (SELECT memory_id FROM file_strings WHERE file_id IN ({own})) "
+                "OR (game_id = (SELECT game_id FROM projects WHERE id = :id) "
+                f"AND source IN (SELECT source FROM file_strings WHERE file_id IN ({own})))",
+                args,
+            )
+            self._db.execute(
+                "UPDATE file_strings SET target = '', error = '', memory_id = NULL, "
+                f"status = CASE status WHEN 'excluded' THEN status ELSE 'new' END WHERE file_id IN ({own})",
+                args,
+            )
+            self.touch_files(project_id)
+
     def delete_project(self, project_id: int) -> None:
         self._db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
 

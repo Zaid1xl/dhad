@@ -1,5 +1,5 @@
 import { Cpu } from "lucide-react";
-import { Fragment, type ReactNode, useEffect, useId, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { GENERAL_GAME, type Game, isReady, type Settings } from "./api";
 import type { ProblemInfo } from "../../shared";
 import { pathParts } from "./pages/files/review";
@@ -96,6 +96,39 @@ export function Choice<T extends string>(props: {
         ))}
       </div>
     </fieldset>
+  );
+}
+
+/** For steps that cannot be undone. Esc and "Cancel" close it, and "Cancel" has the focus. */
+export function ConfirmDialog(props: {
+  title: string;
+  action: string;
+  children: ReactNode;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useText();
+  const title = useId();
+  const box = useRef<HTMLDialogElement>(null);
+  useEffect(() => box.current?.showModal(), []);
+  return (
+    <dialog ref={box} aria-labelledby={title} onClose={props.onClose}>
+      <h2 id={title}>{props.title}</h2>
+      {props.children}
+      <div className="actions">
+        <button type="button" autoFocus onClick={props.onClose}>{t("cancel")}</button>
+        <button
+          type="button"
+          className="danger"
+          onClick={() => {
+            props.onConfirm();
+            props.onClose();
+          }}
+        >
+          {props.action}
+        </button>
+      </div>
+    </dialog>
   );
 }
 

@@ -3,13 +3,13 @@ import { app, BrowserWindow, ipcMain, Menu } from "electron";
 import type { Method } from "../shared";
 import { handleAbout } from "./about";
 import { Backend } from "./backend";
+import { dataFolder } from "./data-folder";
 import { handleDialogs } from "./dialogs";
 import { Live } from "./live";
 
 const TITLE_BAR_HEIGHT = 40;
-// The app was called Taarib first. Its data stays in that folder, so nothing is lost by the new name.
 if (!app.commandLine.hasSwitch("user-data-dir")) {
-  app.setPath("userData", join(app.getPath("appData"), "taarib"));
+  app.setPath("userData", dataFolder(app.getPath("appData")));
 }
 app.setAppUserModelId("app.dhad.desktop"); // the taskbar groups by this. Same as appId in electron-builder.yml
 let window: BrowserWindow | undefined;

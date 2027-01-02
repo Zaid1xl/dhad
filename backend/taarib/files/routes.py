@@ -75,8 +75,12 @@ def file_routes(files: FileService) -> APIRouter:
         return files.update_project(project_id, body.model_dump(exclude_none=True))
 
     @routes.delete("/projects/{project_id}", status_code=204)
-    async def delete(project_id: int):
-        files.delete_project(project_id)
+    async def delete(project_id: int, forget: bool = False):
+        files.delete_project(project_id, forget)
+
+    @routes.delete("/projects/{project_id}/translations")
+    async def start_over(project_id: int):
+        return files.start_over(project_id)
 
     @routes.get("/projects/{project_id}/scan")
     async def scan(project_id: int):

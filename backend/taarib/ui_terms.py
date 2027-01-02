@@ -3,6 +3,10 @@
 They are short and come without a sentence around them, so models guess: "Quit" became "take off" and
 "Credits" became "confessions". A text that is exactly one of these is never sent to an engine. A term
 in the user's own glossary goes first.
+
+A few of them mean the same wherever they stand, and small models garble those inside sentences too. An
+engine is told about such a word when a text has it. All of this is part of the app and not of anyone's
+database, so an update brings new words to everybody and never touches a glossary.
 """
 
 import re
@@ -343,6 +347,20 @@ Cross Button = زر الإكس
 Circle Button = زر الدائرة
 Triangle Button = زر المثلث
 Square Button = زر المربع
+Shaders = المظلّلات
+Shader = مظلّل
+Shading = التظليل
+Host Multiplayer = استضافة لعب جماعي
+Co-op = اللعب التعاوني
+Viral = فيروسي
+"""
+
+# These keep their meaning inside a sentence. Not "Checkpoint", which guards also have, "Shading", which
+# trees do, or "FPS", which is not a rate in "60 FPS".
+_ANYWHERE = """
+Shaders, Shader, Early Access, Singleplayer, Single Player, Multiplayer, Host Multiplayer, Co-op, Viral,
+Anti-Aliasing, Antialiasing, Ray Tracing, Motion Blur, VSync, V-Sync, Field of View, Frame Rate, Framerate,
+Autosave, Respawn, Subtitles
 """
 
 
@@ -358,6 +376,10 @@ TERMS = {
     for names, arabic in [line.split(" = ")]
     for name in names.split("|")
 }
+_COMMON = [  # the longest first, so that "Host Multiplayer" is not "Multiplayer"
+    (re.compile(rf"(?<!\w){re.sub(' ', r'[\\s-]+', key)}(?!\w)", re.IGNORECASE), TERMS[key])
+    for key in sorted(map(_key, _ANYWHERE.split(",")), key=len, reverse=True)
+]
 _SIGNS = {"?": "؟", "؟": "؟"}
 _LABEL = re.compile(r"(?P<text>.*?)(?P<sign>\s*(?:\.{1,3}|[…:!?]))?", re.DOTALL)
 # Around a label, markup such as <b> may stay where it is. A variable is part of a sentence.
@@ -383,6 +405,20 @@ def label(text: str, tokens: tuple[str, ...] = (), glossary: list[dict] = ()) ->
     else:
         arabic = TERMS[key]
     return before + arabic + _SIGNS.get(sign, sign) + after
+
+
+def common(text: str, glossary: list[dict] = ()) -> list[dict]:
+    """The words in a text that have the same Arabic everywhere, as glossary terms. Whatever the user's own
+    glossary says about a part of the text goes first."""
+    for term in glossary:
+        text = re.sub(rf"(?<!\w){re.escape(term['source'])}(?!\w)", "|", text, flags=re.IGNORECASE)
+    found = []
+    for pattern, arabic in _COMMON:
+        if match := pattern.search(text):
+            source = " ".join(match[0].split())
+            found.append({"id": source.casefold(), "source": source, "target": arabic, "kind": "", "gender": "", "notes": ""})
+            text = pattern.sub("|", text)
+    return found
 
 
 # What the name of a string says about it, the surest first
